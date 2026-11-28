@@ -321,9 +321,23 @@ button, input { font: inherit; color: inherit; }
   line-height: 18px;
 }
 .rm-crumb-sep { color: #94a3b8; }
-.rm-card.rm-flash { animation: rm-flash 0.7s ease 3; }
+.rm-card.rm-flash::after {
+  content: "";
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  box-sizing: border-box;
+  top: -1px;
+  right: -1px;
+  bottom: -1px;
+  left: calc(-1 * var(--rail, 4px));
+  border: 3px solid #1d4ed8;
+  border-radius: 8px;
+  animation: rm-flash 0.7s ease 3;
+}
 @keyframes rm-flash {
-  50% { box-shadow: 0 0 0 3px #1d4ed8; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 .rm-title {
   font-weight: 600;
