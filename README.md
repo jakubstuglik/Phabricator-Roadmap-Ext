@@ -31,11 +31,21 @@ Folding the current release uses that same rail. A curved arrow is drawn only be
 
 A card is indented only when its parent is in the same release. That card has an up arrow beside the name, with a gap so it is not on the title. The arrow scrolls to the parent and flashes the tile. It does not open that parent's own subtasks.
 
-A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in other releases follow as a comma-separated list, sorted by release and then by task number. Clicking another id scrolls that tile into view, across and down, and flashes the whole tile.
+A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in other releases follow as a comma-separated list, sorted by release and then by task number. Clicking another id scrolls until the whole tile is in view, across and down, below the column header, and flashes the whole tile. The dependency arrow's tip meets the child tile. The curve stops one arrowhead length before that tip.
 
 The **+** on the right of a tile opens the details. The fold button, when the tile has subtasks in this release, sits above the **+**. The left edge is the priority: wider means more severe. A task the viewer cannot see is still a tile: its number, and the title LOCKED.
 
 ![Unfold all left 2.100 folded. 2.110 was opened with its own arrow.](docs/screenshots/open.png)
+
+## Menus
+
+Right-click a tile for Set release, Edit task, Add task, Close, Close as duplicate, and Open. Edit task opens the standard Maniphest edit dialog. When it closes, the board reloads and the folds stay. If the edit moved the task into a folded release, that release opens, and the tile is scrolled into view and flashed.
+
+![Task tile menu, including Edit task](docs/screenshots/menu-task.png)
+
+Right-click a release band, away from a tile, for Set Fibonacci days and Add task.
+
+![Release band menu](docs/screenshots/menu-release.png)
 
 ## Priority
 
