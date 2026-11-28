@@ -19,7 +19,9 @@ final class RoadmapReleaseDialogController extends PhabricatorController {
       return new Aphront404Response();
     }
 
-    $releases = RoadmapGraph::releaseProjects($viewer);
+    $releases = RoadmapGraph::releaseProjects(
+      $viewer,
+      RoadmapGraph::releasePatternFor($viewer, $root_id));
     usort($releases, array(__CLASS__, 'byName'));
     $by_phid = array();
     $allowed = array();

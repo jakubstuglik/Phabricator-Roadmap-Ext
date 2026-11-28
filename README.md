@@ -1,6 +1,15 @@
 # Phabricator Roadmap
 
-A release board for stock Phabricator (2021 stable). Releases are project tags named `2.xxx`. A task whose description contains the exact line `RoadmapPhabricatorRender` embeds the board. The same renderer writes a standalone HTML file with the board JavaScript inlined.
+A release board for stock Phabricator (2021 stable). Releases are project tags named `2.xxx`. A task whose description contains the exact line `RoadmapPhabricatorRender` embeds the board. Add a slash-delimited pattern on that line to choose which project tags are releases. Without one, the board uses `2.xxx` tags (`/^2\.\d+$/`).
+
+```
+RoadmapPhabricatorRender
+RoadmapPhabricatorRender T123
+RoadmapPhabricatorRender /^Sprint-\d+$/
+RoadmapPhabricatorRender T123 /^Sprint-\d+$/
+```
+
+The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place. The same renderer writes a standalone HTML file with the board JavaScript inlined.
 
 The shots below are the local demo, T34 Quality program. The current release is the tag on that task, 2.120, and that column is green. Future releases are blue. Past releases are slate and start folded.
 

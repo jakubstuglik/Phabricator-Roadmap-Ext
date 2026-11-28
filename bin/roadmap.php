@@ -155,9 +155,16 @@ final class RoadmapConduit {
       }
     }
     $this->fetchProjects($project_phids);
+    $pattern = roadmap_default_release_pattern();
+    foreach ($this->tasks as $task) {
+      if ((int)$task['id'] === (int)$root_id && !empty($task['description'])) {
+        $pattern = roadmap_release_pattern_from_text($task['description']);
+        break;
+      }
+    }
     $releases = array();
     foreach ($this->projects as $phid => $name) {
-      if ($name && preg_match('/^2\\.\\d+$/', $name)) {
+      if ($name && roadmap_is_release_name($name, $pattern)) {
         $releases[$name] = array('name' => $name, 'phid' => $phid);
       }
     }
@@ -167,7 +174,7 @@ final class RoadmapConduit {
       if (!empty($task['projectPHIDs'])) {
         foreach ($task['projectPHIDs'] as $project_phid) {
           if (!empty($this->projects[$project_phid]) &&
-              preg_match('/^2\\.\\d+$/', $this->projects[$project_phid])) {
+              roadmap_is_release_name($this->projects[$project_phid], $pattern)) {
             $rels[] = $this->projects[$project_phid];
           }
         }
@@ -224,9 +231,8 @@ final class RoadmapConduit {
         'fibonacci' => roadmap_aux_number(
           isset($task['auxiliary']) ? $task['auxiliary'] : array(),
           'fibonacci'),
-        'hasRoadmap' => !empty($task['description']) && (bool)preg_match(
-          '/(^|\n)\s*RoadmapPhabricatorRender(\s+T\d+)?\s*(\n|$)/',
-          $task['description']),
+        'hasRoadmap' => !empty($task['description']) &&
+          roadmap_has_trigger($task['description']),
         'releases' => $rels,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,

@@ -147,6 +147,101 @@ function roadmap_e($text) {
   return htmlspecialchars((string)$text, ENT_QUOTES, 'UTF-8');
 }
 
-function roadmap_is_release_name($name) {
-  return (bool)preg_match('/^2\\.\\d+$/', (string)$name);
+function roadmap_default_release_pattern() {
+  return '/^2\\.\\d+$/';
+}
+
+function roadmap_release_pattern_ok($pattern) {
+  if (!is_string($pattern) || strlen($pattern) < 3 || strlen($pattern) > 200) {
+    return false;
+  }
+  if (@preg_match($pattern, '') === false) {
+    return false;
+  }
+  $end = strrpos($pattern, $pattern[0]);
+  if ($end === false || $end < 1) {
+    return false;
+  }
+  return substr($pattern, 1, $end - 1) !== '';
+}
+
+function roadmap_parse_trigger_line($line) {
+  $line = trim((string)$line);
+  $matches = array();
+  if (!preg_match(
+    '/^RoadmapPhabricatorRender(?:\\s+T(\\d+))?(?:\\s+(\\/.*\\/[A-Za-z]*))?\\s*$/',
+    $line,
+    $matches)) {
+    return null;
+  }
+  $pattern = !empty($matches[2]) ? $matches[2] : roadmap_default_release_pattern();
+  if (!roadmap_release_pattern_ok($pattern)) {
+    $pattern = roadmap_default_release_pattern();
+  }
+  return array(
+    'task' => !empty($matches[1]) ? (int)$matches[1] : 0,
+    'pattern' => $pattern,
+  );
+}
+
+function roadmap_release_pattern_from_text($text) {
+  $lines = preg_split('/\r\n|\n|\r/', (string)$text);
+  foreach ($lines as $line) {
+    $parsed = roadmap_parse_trigger_line($line);
+    if ($parsed) {
+      return $parsed['pattern'];
+    }
+  }
+  return roadmap_default_release_pattern();
+}
+
+function roadmap_has_trigger($text) {
+  $lines = preg_split('/\r\n|\n|\r/', (string)$text);
+  foreach ($lines as $line) {
+    if (roadmap_parse_trigger_line($line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function roadmap_release_prefix($pattern) {
+  $body = (string)$pattern;
+  if (strlen($body) >= 2 && $body[0] === '/') {
+    $end = strrpos($body, '/');
+    if ($end > 0) {
+      $body = substr($body, 1, $end - 1);
+    }
+  }
+  if ($body === '' || $body[0] !== '^') {
+    return null;
+  }
+  $prefix = '';
+  $length = strlen($body);
+  $i = 1;
+  while ($i < $length) {
+    $char = $body[$i];
+    if ($char === '\\' && ($i + 1) < $length) {
+      $next = $body[$i + 1];
+      if (strpos('^$.*+?()[]{}|\\\\', $next) !== false) {
+        $prefix .= $next;
+        $i += 2;
+        continue;
+      }
+      break;
+    }
+    if (strpos('.+*?()[]{}|^$', $char) !== false) {
+      break;
+    }
+    $prefix .= $char;
+    $i++;
+  }
+  return $prefix === '' ? null : $prefix;
+}
+
+function roadmap_is_release_name($name, $pattern = null) {
+  if (!roadmap_release_pattern_ok($pattern)) {
+    $pattern = roadmap_default_release_pattern();
+  }
+  return (bool)preg_match($pattern, (string)$name);
 }

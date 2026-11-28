@@ -5,6 +5,8 @@
  *
  *   RoadmapPhabricatorRender
  *   RoadmapPhabricatorRender T123
+ *   RoadmapPhabricatorRender /^2\.\d+$/
+ *   RoadmapPhabricatorRender T123 /^Sprint-\d+$/
  *
  * Everything else in the description is normal remarkup. With no task id,
  * the graph is the task whose text is being rendered.
@@ -17,7 +19,7 @@ final class RoadmapRemarkupBlockRule
   }
 
   public function getRuleVersion() {
-    return 7;
+    return 8;
   }
 
   public function getMatchingLineCount(array $lines, $cursor) {
@@ -63,14 +65,14 @@ final class RoadmapRemarkupBlockRule
   }
 
   private static function matchLine($line) {
-    if ($line === 'RoadmapPhabricatorRender') {
-      return 0;
+    if (!function_exists('roadmap_parse_trigger_line')) {
+      require_once '/opt/roadmap-lib/Roadmap.php';
     }
-    $matches = array();
-    if (preg_match('/^RoadmapPhabricatorRender\s+T(\d+)$/', $line, $matches)) {
-      return (int)$matches[1];
+    $parsed = roadmap_parse_trigger_line($line);
+    if (!$parsed) {
+      return null;
     }
-    return null;
+    return $parsed['task'];
   }
 
 }

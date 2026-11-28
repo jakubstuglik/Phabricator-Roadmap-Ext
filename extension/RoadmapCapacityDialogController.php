@@ -14,8 +14,9 @@ final class RoadmapCapacityDialogController extends PhabricatorController {
       return new Aphront404Response();
     }
 
+    $pattern = RoadmapGraph::releasePatternFor($viewer, $root_id);
     $current = null;
-    foreach (RoadmapGraph::releaseProjects($viewer) as $row) {
+    foreach (RoadmapGraph::releaseProjects($viewer, $pattern) as $row) {
       if ($row['name'] === $release) {
         $current = $row['capacity'];
       }
@@ -27,7 +28,7 @@ final class RoadmapCapacityDialogController extends PhabricatorController {
       if ($days < 1) {
         $errors[] = pht('Choose a number of Fibonacci days.');
       } else {
-        RoadmapGraph::setReleaseCapacity($viewer, $release, $days);
+        RoadmapGraph::setReleaseCapacity($viewer, $release, $days, $pattern);
         return id(new AphrontReloadResponse())->setURI($root->getURI());
       }
     }

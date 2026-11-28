@@ -11,6 +11,8 @@ final class RoadmapGraph {
     if (!$root) {
       return null;
     }
+    self::triggerLib();
+    $pattern = roadmap_release_pattern_from_text($root->getDescription());
 
     $tasks = array($root->getPHID() => $root);
     $children = array();
@@ -77,7 +79,7 @@ final class RoadmapGraph {
       }
     }
     $project_names = self::projectNames($viewer, array_values($project_phids));
-    $release_projects = self::releaseProjects($viewer);
+    $release_projects = self::releaseProjects($viewer, $pattern);
 
     $owner_phids = array();
     foreach ($tasks as $task) {
@@ -104,7 +106,7 @@ final class RoadmapGraph {
           continue;
         }
         $name = $project_names[$project_phid];
-        if (preg_match('/^2\\.\\d+$/', $name)) {
+        if (roadmap_is_release_name($name, $pattern)) {
           $releases[] = $name;
         }
       }
@@ -140,9 +142,7 @@ final class RoadmapGraph {
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
         'fibonacci' => self::customNumber($task, array('fibonacci')),
-        'hasRoadmap' => (bool)preg_match(
-          '/(^|\n)\s*RoadmapPhabricatorRender(\s+T\d+)?\s*(\n|$)/',
-          $description),
+        'hasRoadmap' => roadmap_has_trigger($description),
         'releases' => $releases,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,
@@ -193,7 +193,7 @@ final class RoadmapGraph {
 
   public static function move(PhabricatorUser $viewer, $root_id, $task_id, $release) {
     $task = self::needTask($viewer, $task_id);
-    $releases = self::releaseProjects($viewer);
+    $releases = self::releaseProjects($viewer, self::releasePatternFor($viewer, $root_id));
     $by_phid = array();
     $by_name = array();
     foreach ($releases as $row) {
@@ -286,7 +286,10 @@ final class RoadmapGraph {
         array($parent_type));
       $parent_phid = $parent_phids ? head($parent_phids) : $anchor->getPHID();
       if (!$release) {
-        $release = self::primaryRelease($viewer, $anchor);
+        $release = self::primaryRelease(
+          $viewer,
+          $anchor,
+          self::releasePatternFor($viewer, $root_id));
       }
     }
 
@@ -303,7 +306,10 @@ final class RoadmapGraph {
         ->setNewValue('open'),
     );
     if ($release) {
-      $phid = self::releasePHID($viewer, $release);
+      $phid = self::releasePHID(
+        $viewer,
+        $release,
+        self::releasePatternFor($viewer, $root_id));
       if ($phid) {
         $xactions[] = id(new ManiphestTransaction())
           ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
@@ -325,8 +331,13 @@ final class RoadmapGraph {
     return self::load($viewer, $root_id);
   }
 
-  public static function setReleaseCapacity(PhabricatorUser $viewer, $name, $days) {
-    $phid = self::releasePHID($viewer, $name);
+  public static function setReleaseCapacity(
+    PhabricatorUser $viewer,
+    $name,
+    $days,
+    $pattern = null) {
+
+    $phid = self::releasePHID($viewer, $name, $pattern);
     if (!$phid) {
       throw new Exception(pht('Unknown release %s.', $name));
     }
@@ -568,15 +579,34 @@ final class RoadmapGraph {
     return $names;
   }
 
-  public static function releaseProjects(PhabricatorUser $viewer) {
-    $projects = id(new PhabricatorProjectQuery())
+  public static function releasePatternFor(PhabricatorUser $viewer, $task_id) {
+    self::triggerLib();
+    $task = id(new ManiphestTaskQuery())
       ->setViewer($viewer)
-      ->withNamePrefixes(array('2.'))
-      ->execute();
+      ->withIDs(array((int)$task_id))
+      ->executeOne();
+    if (!$task) {
+      return roadmap_default_release_pattern();
+    }
+    return roadmap_release_pattern_from_text($task->getDescription());
+  }
+
+  public static function releaseProjects(PhabricatorUser $viewer, $pattern = null) {
+    self::triggerLib();
+    if (!roadmap_release_pattern_ok($pattern)) {
+      $pattern = roadmap_default_release_pattern();
+    }
+    $query = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer);
+    $prefix = roadmap_release_prefix($pattern);
+    if ($prefix !== null) {
+      $query->withNamePrefixes(array($prefix));
+    }
+    $projects = $query->execute();
     $rows = array();
     foreach ($projects as $project) {
       $name = $project->getName();
-      if (!preg_match('/^2\\.\\d+$/', $name)) {
+      if (!roadmap_is_release_name($name, $pattern)) {
         continue;
       }
       $rows[] = array(
@@ -588,8 +618,8 @@ final class RoadmapGraph {
     return $rows;
   }
 
-  private static function releasePHID(PhabricatorUser $viewer, $name) {
-    foreach (self::releaseProjects($viewer) as $row) {
+  private static function releasePHID(PhabricatorUser $viewer, $name, $pattern = null) {
+    foreach (self::releaseProjects($viewer, $pattern) as $row) {
       if ($row['name'] === $name) {
         return $row['phid'];
       }
@@ -597,11 +627,22 @@ final class RoadmapGraph {
     return null;
   }
 
-  private static function primaryRelease(PhabricatorUser $viewer, ManiphestTask $task) {
+  private static function triggerLib() {
+    if (!function_exists('roadmap_release_pattern_from_text')) {
+      require_once '/opt/roadmap-lib/Roadmap.php';
+    }
+  }
+
+  private static function primaryRelease(
+    PhabricatorUser $viewer,
+    ManiphestTask $task,
+    $pattern = null) {
+
+    self::triggerLib();
     $names = self::projectNames($viewer, $task->getProjectPHIDs());
     $releases = array();
     foreach ($names as $name) {
-      if (preg_match('/^2\\.\\d+$/', $name)) {
+      if (roadmap_is_release_name($name, $pattern)) {
         $releases[] = $name;
       }
     }

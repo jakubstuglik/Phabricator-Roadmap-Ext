@@ -40,7 +40,9 @@ final class RoadmapCreateDialogController extends PhabricatorController {
     }
 
     $release_options = array('' => pht('Unplanned'));
-    foreach (RoadmapGraph::releaseProjects($viewer) as $row) {
+    foreach (RoadmapGraph::releaseProjects(
+      $viewer,
+      RoadmapGraph::releasePatternFor($viewer, $root_id)) as $row) {
       $label = $row['name'];
       if (!empty($row['capacity'])) {
         $label .= ' · '.$row['capacity'].' days';
