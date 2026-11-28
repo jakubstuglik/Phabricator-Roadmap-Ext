@@ -241,6 +241,14 @@ button, input { font: inherit; color: inherit; }
   text-decoration: line-through;
   color: #9aa0a8;
 }
+.rm-card.rm-locked {
+  background: #f3f4f6;
+}
+.rm-card.rm-locked .rm-title {
+  color: #6b7280;
+  font-weight: 750;
+  letter-spacing: .06em;
+}
 .rm-card.rm-roadmap {
   background: #f4f7fb;
   border-color: #d3dce8;

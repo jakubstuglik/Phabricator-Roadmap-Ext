@@ -135,6 +135,7 @@ final class RoadmapConduit {
   }
 
   public function model($root_id, $public_base, $token) {
+    $this->rememberLocked();
     $parents = array();
     foreach ($this->tasks as $task) {
       $child_phids = isset($task['dependsOnTaskPHIDs']) ? $task['dependsOnTaskPHIDs'] : array();
@@ -209,7 +210,8 @@ final class RoadmapConduit {
         'id' => (int)$task['id'],
         'phid' => $task['phid'],
         'monogram' => 'T'.$task['id'],
-        'title' => $task['title'],
+        'title' => !empty($task['locked']) ? 'LOCKED' : $task['title'],
+        'locked' => !empty($task['locked']),
         'status' => $task['status'],
         'statusName' => $task['statusName'],
         'closed' => !empty($task['isClosed']),
@@ -320,6 +322,57 @@ final class RoadmapConduit {
       'releases' => $releases,
       'children' => $children,
     );
+  }
+
+  private function rememberLocked() {
+    $missing = array();
+    foreach ($this->tasks as $task) {
+      $child_phids = isset($task['dependsOnTaskPHIDs']) ? $task['dependsOnTaskPHIDs'] : array();
+      foreach ($child_phids as $child_phid) {
+        if ($child_phid && !isset($this->tasks[$child_phid])) {
+          $missing[$child_phid] = $child_phid;
+        }
+      }
+    }
+    if (!$missing) {
+      return;
+    }
+    try {
+      $result = $this->call('phid.query', array('phids' => array_values($missing)));
+    } catch (Exception $ex) {
+      return;
+    }
+    if (!is_array($result)) {
+      return;
+    }
+    foreach ($result as $phid => $info) {
+      if (!is_array($info)) {
+        continue;
+      }
+      $id = 0;
+      if (!empty($info['name']) && preg_match('/^T(\d+)$/', $info['name'], $match)) {
+        $id = (int)$match[1];
+      } else if (!empty($info['uri']) && preg_match('/T(\d+)/', $info['uri'], $match)) {
+        $id = (int)$match[1];
+      } else if (!empty($info['fullName']) && preg_match('/T(\d+)/', $info['fullName'], $match)) {
+        $id = (int)$match[1];
+      }
+      if (!$id) {
+        continue;
+      }
+      $real = !empty($info['phid']) ? $info['phid'] : $phid;
+      $this->tasks[$real] = array(
+        'id' => $id,
+        'phid' => $real,
+        'title' => 'LOCKED',
+        'locked' => true,
+        'status' => 'open',
+        'statusName' => '',
+        'isClosed' => false,
+        'dependsOnTaskPHIDs' => array(),
+        'projectPHIDs' => array(),
+      );
+    }
   }
 
   private function fetchTasksByIds(array $ids) {

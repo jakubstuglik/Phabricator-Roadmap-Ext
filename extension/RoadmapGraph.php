@@ -60,6 +60,16 @@ final class RoadmapGraph {
       }
     }
 
+    $unresolved = array();
+    foreach ($children as $child_phids) {
+      foreach ($child_phids as $child_phid) {
+        if (empty($tasks[$child_phid])) {
+          $unresolved[$child_phid] = $child_phid;
+        }
+      }
+    }
+    $locked = self::lockedIds(array_values($unresolved));
+
     $project_phids = array();
     foreach ($tasks as $task) {
       foreach ($task->getProjectPHIDs() as $project_phid) {
@@ -103,6 +113,8 @@ final class RoadmapGraph {
       foreach (idx($children, $phid, array()) as $child_phid) {
         if (isset($tasks[$child_phid])) {
           $sub_ids[] = (int)$tasks[$child_phid]->getID();
+        } else if (isset($locked[$child_phid])) {
+          $sub_ids[] = (int)$locked[$child_phid];
         }
       }
       $parent_ids = array();
@@ -136,6 +148,39 @@ final class RoadmapGraph {
         'parentIds' => $parent_ids,
         'uri' => PhabricatorEnv::getProductionURI('/T'.$task->getID()),
         'isRoot' => $phid === $root->getPHID(),
+        'locked' => false,
+      );
+    }
+
+    foreach ($locked as $phid => $id) {
+      $parent_ids = array();
+      foreach (idx($parents, $phid, array()) as $parent_phid) {
+        if (isset($tasks[$parent_phid])) {
+          $parent_ids[] = (int)$tasks[$parent_phid]->getID();
+        }
+      }
+      $records[] = array(
+        'id' => (int)$id,
+        'phid' => $phid,
+        'monogram' => 'T'.$id,
+        'title' => 'LOCKED',
+        'locked' => true,
+        'status' => 'open',
+        'statusName' => '',
+        'closed' => false,
+        'owner' => null,
+        'priority' => null,
+        'priorityValue' => 0,
+        'points' => null,
+        'due' => null,
+        'dueEpoch' => null,
+        'fibonacci' => null,
+        'hasRoadmap' => false,
+        'releases' => array(),
+        'subtaskIds' => array(),
+        'parentIds' => $parent_ids,
+        'uri' => PhabricatorEnv::getProductionURI('/T'.$id),
+        'isRoot' => false,
       );
     }
 
@@ -484,6 +529,28 @@ final class RoadmapGraph {
       }
     }
     return null;
+  }
+
+  private static function lockedIds(array $phids) {
+    $phids = array_values(array_filter($phids));
+    if (!$phids) {
+      return array();
+    }
+    try {
+      $table = new ManiphestTask();
+      $rows = queryfx_all(
+        $table->establishConnection('r'),
+        'SELECT id, phid FROM %T WHERE phid IN (%Ls)',
+        $table->getTableName(),
+        $phids);
+    } catch (Exception $ex) {
+      return array();
+    }
+    $map = array();
+    foreach ($rows as $row) {
+      $map[$row['phid']] = (int)$row['id'];
+    }
+    return $map;
   }
 
   private static function projectNames(PhabricatorUser $viewer, array $phids) {
