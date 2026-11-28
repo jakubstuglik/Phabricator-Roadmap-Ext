@@ -9,7 +9,7 @@ RoadmapPhabricatorRender /^Sprint-\d+$/
 RoadmapPhabricatorRender T123 /^Sprint-\d+$/ days:roadmap.fibonacci
 ```
 
-The task id, the release pattern, and `days:` may appear in any order. The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. The board header shows that pattern. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place.
+The task id, the release pattern, and `days:` may appear in any order. The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place.
 
 `days:` names the Maniphest custom field that stores Fibonacci days. Without it, the board uses the field whose key or name contains `fibonacci` (the demo field is `roadmap.fibonacci`, label "Fibonacci days"). The value is the field key from `maniphest.custom-field-definitions`, for example `days:roadmap.fibonacci`. A key Phabricator stores as `std:maniphest:roadmap.fibonacci` still matches. An empty or rejected `days:` value keeps the default field. The same renderer writes a standalone HTML file with the board JavaScript inlined.
 

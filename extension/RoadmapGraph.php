@@ -189,8 +189,6 @@ final class RoadmapGraph {
 
     return array(
       'rootId' => (int)$root->getID(),
-      'releasePattern' => $pattern,
-      'daysField' => $days_field,
       'tasks' => $records,
       'releases' => $release_projects,
     );

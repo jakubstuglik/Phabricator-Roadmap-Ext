@@ -249,8 +249,7 @@ final class RoadmapConduit {
     return array(
       'mode' => 'standalone',
       'rootId' => (int)$root_id,
-      'releasePattern' => $pattern,
-      'daysField' => $days_field,
+
       'api' => null,
       'csrf' => null,
       'conduit' => null,
