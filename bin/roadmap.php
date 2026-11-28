@@ -47,6 +47,21 @@ if ($dir && $dir !== '.' && !is_dir($dir)) {
 file_put_contents($out, $html);
 echo "Wrote {$out} for T{$id}\n";
 
+function roadmap_aux_number($aux, $needle) {
+  if (!is_array($aux)) {
+    return null;
+  }
+  foreach ($aux as $key => $value) {
+    if (stripos($key, $needle) === false) {
+      continue;
+    }
+    if (is_numeric($value) && (int)$value > 0) {
+      return (int)$value;
+    }
+  }
+  return null;
+}
+
 function roadmap_cli_options($argv) {
   $opts = array();
   $count = count($argv);
@@ -186,6 +201,12 @@ final class RoadmapConduit {
         'points' => isset($task['points']) ? $task['points'] : null,
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
+        'fibonacci' => roadmap_aux_number(
+          isset($task['auxiliary']) ? $task['auxiliary'] : array(),
+          'fibonacci'),
+        'hasRoadmap' => !empty($task['description']) && (bool)preg_match(
+          '/(^|\n)\s*RoadmapPhabricatorRender(\s+T\d+)?\s*(\n|$)/',
+          $task['description']),
         'releases' => $rels,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,

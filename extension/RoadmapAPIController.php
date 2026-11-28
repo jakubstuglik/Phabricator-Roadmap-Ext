@@ -21,7 +21,8 @@ final class RoadmapAPIController extends PhabricatorController {
             $id,
             (string)idx($payload, 'title'),
             idx($payload, 'anchorId'),
-            idx($payload, 'release'));
+            idx($payload, 'release'),
+            idx($payload, 'fibonacci'));
         } else if ($action === 'duplicate') {
           $graph = RoadmapGraph::duplicate(
             $viewer,

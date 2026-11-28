@@ -112,6 +112,7 @@ final class RoadmapGraph {
         }
       }
       $due = self::deadline($task);
+      $description = (string)$task->getDescription();
       $records[] = array(
         'id' => (int)$task->getID(),
         'phid' => $task->getPHID(),
@@ -126,6 +127,10 @@ final class RoadmapGraph {
         'points' => $task->getPoints(),
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
+        'fibonacci' => self::customNumber($task, array('fibonacci')),
+        'hasRoadmap' => (bool)preg_match(
+          '/(^|\n)\s*RoadmapPhabricatorRender(\s+T\d+)?\s*(\n|$)/',
+          $description),
         'releases' => $releases,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,
@@ -190,7 +195,8 @@ final class RoadmapGraph {
     $root_id,
     $title,
     $anchor_id,
-    $release) {
+    $release,
+    $fibonacci = null) {
 
     $anchor = null;
     $parent_phid = null;
@@ -239,7 +245,55 @@ final class RoadmapGraph {
         ->setNewValue($parent_phid);
     }
     self::apply($viewer, $task, $xactions);
+    if ($fibonacci) {
+      self::setCustomNumber($viewer, $task, 'fibonacci', (int)$fibonacci);
+    }
     return self::load($viewer, $root_id);
+  }
+
+  public static function setReleaseCapacity(PhabricatorUser $viewer, $name, $days) {
+    $phid = self::releasePHID($viewer, $name);
+    if (!$phid) {
+      throw new Exception(pht('Unknown release %s.', $name));
+    }
+    $project = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer)
+      ->withPHIDs(array($phid))
+      ->executeOne();
+    if (!$project) {
+      throw new Exception(pht('Unknown release %s.', $name));
+    }
+    $fields = PhabricatorCustomField::getObjectFields(
+      $project,
+      PhabricatorCustomField::ROLE_EDIT);
+    $fields->readFieldsFromStorage($project);
+    foreach ($fields->getFields() as $key => $field) {
+      $label = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
+      if (stripos($key, 'capacity') === false && stripos($label, 'capacity') === false
+        && stripos($key, 'fibonacci') === false && stripos($label, 'fibonacci') === false) {
+        continue;
+      }
+      id(new PhabricatorProjectTransactionEditor())
+        ->setActor($viewer)
+        ->setContentSource(PhabricatorContentSource::newForSource(
+          PhabricatorConsoleContentSource::SOURCECONST))
+        ->setContinueOnNoEffect(true)
+        ->setContinueOnMissingFields(true)
+        ->applyTransactions($project, array(
+          id(new PhabricatorProjectTransaction())
+            ->setTransactionType(PhabricatorTransactions::TYPE_CUSTOMFIELD)
+            ->setMetadataValue('customfield:key', $key)
+            ->setOldValue($field->getOldValueForApplicationTransactions())
+            ->setNewValue((int)$days),
+        ));
+      return;
+    }
+    throw new Exception(pht('This release has no Fibonacci days field.'));
+  }
+
+  public static function setFibonacci(PhabricatorUser $viewer, $task_id, $value) {
+    $task = self::needTask($viewer, $task_id);
+    self::setCustomNumber($viewer, $task, 'fibonacci', (int)$value);
   }
 
   public static function duplicate(PhabricatorUser $viewer, $root_id, $task_id, $into_id) {
@@ -274,6 +328,57 @@ final class RoadmapGraph {
       throw new Exception(pht('Task T%s was not found.', $task_id));
     }
     return $task;
+  }
+
+  private static function customNumber($object, array $needles) {
+    $fields = PhabricatorCustomField::getObjectFields(
+      $object,
+      PhabricatorCustomField::ROLE_VIEW);
+    $fields->readFieldsFromStorage($object);
+    foreach ($fields->getFields() as $key => $field) {
+      $name = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
+      $hit = false;
+      foreach ($needles as $needle) {
+        if (stripos($key, $needle) !== false || stripos($name, $needle) !== false) {
+          $hit = true;
+          break;
+        }
+      }
+      if (!$hit) {
+        continue;
+      }
+      $value = $field->getValueForStorage();
+      if (is_numeric($value) && (int)$value > 0) {
+        return (int)$value;
+      }
+    }
+    return null;
+  }
+
+  private static function setCustomNumber(
+    PhabricatorUser $viewer,
+    ManiphestTask $task,
+    $needle,
+    $value) {
+
+    $fields = PhabricatorCustomField::getObjectFields(
+      $task,
+      PhabricatorCustomField::ROLE_EDIT);
+    $fields->readFieldsFromStorage($task);
+    foreach ($fields->getFields() as $key => $field) {
+      $name = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
+      if (stripos($key, $needle) === false && stripos($name, $needle) === false) {
+        continue;
+      }
+      self::apply($viewer, $task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_CUSTOMFIELD)
+          ->setMetadataValue('customfield:key', $key)
+          ->setOldValue($field->getOldValueForApplicationTransactions())
+          ->setNewValue((int)$value),
+      ));
+      return;
+    }
   }
 
   private static function deadline(ManiphestTask $task) {
@@ -322,6 +427,7 @@ final class RoadmapGraph {
       $rows[] = array(
         'name' => $name,
         'phid' => $project->getPHID(),
+        'capacity' => self::customNumber($project, array('capacity', 'fibonacci')),
       );
     }
     return $rows;

@@ -22,12 +22,14 @@ html, body {
   background: var(--bg);
   color: var(--ink);
   font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
 }
 
 button, input { font: inherit; color: inherit; }
 
 .rm-app {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -61,13 +63,16 @@ button, input { font: inherit; color: inherit; }
 
 .rm-tools button,
 .rm-menu button,
-.rm-panel button {
+.rm-panel button,
+.rm-col .rm-text {
   border: 1px solid var(--line);
   background: var(--card);
   border-radius: 8px;
   padding: 4px 10px;
   cursor: pointer;
 }
+
+.rm-text { font-size: 12px; color: var(--muted); }
 
 .rm-icon {
   width: 28px;
@@ -84,41 +89,106 @@ button, input { font: inherit; color: inherit; }
 .rm-scroll {
   overflow: auto;
   padding: 8px 20px 28px;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
 }
 
 .rm-board {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 24px;
-  min-height: 420px;
+  align-items: stretch;
+  gap: 0;
+  min-height: 520px;
+  width: max-content;
+  min-width: 100%;
+  border: 1px dashed #d5d8de;
+  border-radius: 12px;
 }
 
 .rm-col {
-  width: 280px;
-  flex: 0 0 280px;
-  background: transparent;
+  width: 300px;
+  flex: 0 0 300px;
+  padding: 12px 14px 18px;
+  border-left: 1px dashed #d5d8de;
+  min-height: 520px;
 }
+.rm-col:first-child { border-left: 0; }
+
+.rm-col.rm-past { background: #d4cdc2; }
+.rm-col.rm-current { background: #c5d4ea; }
+.rm-col.rm-future { background: #c5ddcf; }
+.rm-col.rm-none { background: #d5d6dc; }
+.rm-col.rm-plain { background: #d5d6dc; }
+.rm-col.rm-over { box-shadow: inset 0 -3px 0 #c47a7a; }
 
 .rm-col-head {
   position: sticky;
   top: 0;
-  background: var(--bg);
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   z-index: 2;
 }
+.rm-past .rm-col-head { background: #d4cdc2; }
+.rm-current .rm-col-head { background: #c5d4ea; }
+.rm-future .rm-col-head { background: #c5ddcf; }
+.rm-none .rm-col-head { background: #d5d6dc; }
+.rm-plain .rm-col-head { background: #d5d6dc; }
 
-.rm-col-name {
-  font-size: 15px;
-  font-weight: 650;
+.rm-col-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
+.rm-col-name { font-size: 15px; font-weight: 650; }
+.rm-past .rm-col-name { color: #6b6560; }
+.rm-current .rm-col-name { color: #3d4a63; }
+.rm-future .rm-col-name { color: #3e5348; }
+.rm-kind {
+  font-size: 11px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.rm-col-meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.rm-col.rm-over .rm-col-meta { color: #8f3d3d; }
+.rm-meter {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, .08);
+}
+.rm-meter-fill { height: 4px; border-radius: 2px; background: #7d8ea3; }
+.rm-over .rm-meter-fill { background: #c47a7a; }
+.rm-chev {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(60, 70, 90, .18);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .72);
+  padding: 0;
+  cursor: pointer;
+  color: #2c3444;
+  font-size: 18px;
+  line-height: 1;
+}
+.rm-caret {
+  display: inline-block;
+  transition: transform .28s ease;
+}
+.rm-chev.is-shut .rm-caret { transform: rotate(-90deg); }
 
-.rm-col-meta {
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 2px;
+.rm-nest {
+  overflow: hidden;
+  max-height: 12000px;
+  transition: max-height .34s ease;
+  margin-left: 20px;
+  padding-left: 14px;
+  border-left: 2px solid rgba(55, 65, 85, .35);
 }
+.rm-nest.is-closed { max-height: 0; }
+.rm-nest-inner { overflow: hidden; min-height: 0; }
+.rm-col-nest { margin-left: 0; padding-left: 0; border-left: 0; }
 
 .rm-cards { display: flex; flex-direction: column; gap: 12px; min-height: 72px; }
 
@@ -132,11 +202,60 @@ button, input { font: inherit; color: inherit; }
 }
 
 .rm-card.rm-closed { border-left-color: var(--done); }
+.rm-card.rm-closed .rm-title {
+  text-decoration: line-through;
+  color: #9aa0a8;
+}
+.rm-card.rm-roadmap {
+  background: #e7eef8;
+  border-color: #6d8eb4;
+  box-shadow: inset 4px 0 0 #2f5278;
+}
+.rm-card.rm-roadmap .rm-badge {
+  background: #2f5278;
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.rm-open-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #b45309;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.rm-placeholder {
+  height: 14px;
+  margin: 4px 0;
+  border: 2px dashed #3d5a80;
+  border-radius: 6px;
+  background: rgba(61, 90, 128, .12);
+}
+.rm-idlink { color: #1d4e89; text-decoration: none; font-weight: 650; }
+.rm-idlink:hover { text-decoration: underline; }
 .rm-card.rm-progress { border-left-color: var(--progress); }
 .rm-card.rm-dull { border-left-color: var(--dull); color: var(--muted); }
 .rm-card.rm-hot { box-shadow: inset 0 0 0 1px #fecaca; }
 
+.rm-idrow { display: flex; align-items: center; gap: 6px; }
 .rm-id { color: var(--faint); font-size: 12px; }
+.rm-badge {
+  font-size: 10px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #5c6b7a;
+  background: rgba(255, 255, 255, .7);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.rm-days { font-variant-numeric: tabular-nums; }
+.rm-days.rm-late { color: var(--hot); font-weight: 650; }
 .rm-title {
   font-weight: 600;
   display: -webkit-box;
@@ -184,7 +303,10 @@ button, input { font: inherit; color: inherit; }
   height: 100%;
   pointer-events: none;
   overflow: visible;
+  z-index: 1;
 }
+.rm-card { position: relative; z-index: 2; }
+.rm-col-head { z-index: 3; }
 
 .rm-menu, .rm-panel {
   position: fixed;
@@ -197,7 +319,9 @@ button, input { font: inherit; color: inherit; }
 
 .rm-menu { min-width: 220px; padding: 6px; }
 .rm-menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   text-align: left;
   border: 0;
@@ -205,6 +329,7 @@ button, input { font: inherit; color: inherit; }
   border-radius: 6px;
   padding: 8px 10px;
 }
+.rm-menu svg { width: 14px; height: 14px; flex: 0 0 14px; }
 .rm-menu button:hover { background: #f3f4f6; }
 
 .rm-panel {

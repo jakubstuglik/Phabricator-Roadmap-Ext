@@ -43,17 +43,18 @@ $root = roadmap_demo_ensure(
   '',
   null);
 $description = <<<'EOT'
-Ship the billing migration across three releases.
+Application quality rolls several roadmaps into one board. Each aspect below has its own `RoadmapPhabricatorRender`, and this page blends them into the same releases.
 
-- Schema and operator notes are tagged 2.140
-- The API is the 2.150 critical path
-- Cutover is tagged 2.200
+- **Security**, **Speed**, **Data import**, and **Billing**
+- Drag a card between releases. The column counts Fibonacci days against the release.
 
 RoadmapPhabricatorRender
 
-Normal remarkup still works here: **bold**, lists, and a mention of T2.
+Normal remarkup still works here: **bold**, lists, and mentions.
 EOT;
 roadmap_demo_set_body($actor, $root, $description);
+require_once dirname(__FILE__).'/rich.php';
+roadmap_demo_rich($actor, $root, $projects);
 $api = roadmap_demo_ensure(
   $actor,
   'Public API',
@@ -119,6 +120,20 @@ function roadmap_demo_prepare_config() {
         'name' => 'Deadline',
         'type' => 'date',
         'caption' => 'Target date used by the roadmap.',
+      ),
+      'roadmap.fibonacci' => array(
+        'name' => 'Fibonacci days',
+        'type' => 'int',
+        'caption' => 'Effort in Fibonacci days.',
+      ),
+    ));
+  roadmap_demo_set_config(
+    'projects.custom-field-definitions',
+    array(
+      'roadmap.capacity' => array(
+        'name' => 'Fibonacci days',
+        'type' => 'int',
+        'caption' => 'How many Fibonacci days this release can hold.',
       ),
     ));
   echo "Wrote statuses and the deadline field.\n";

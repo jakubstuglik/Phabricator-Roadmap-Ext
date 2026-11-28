@@ -7,8 +7,8 @@ function roadmap_board_html($json, $inline) {
     $style = '<style>'.file_get_contents($css_path).'</style>';
     $script = '<script>'.file_get_contents($js_path).'</script>';
   } else {
-    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css">';
-    $script = '<script src="/roadmap/asset/app.js"></script>';
+    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=14">';
+    $script = '<script src="/roadmap/asset/app.js?v=14"></script>';
   }
   $json = str_replace('<', '\\u003c', $json);
 
@@ -21,6 +21,8 @@ function roadmap_board_html($json, $inline) {
     .'<div class="rm-kicker">Roadmap</div>'
     .'<h1><a id="rm-title-link" href="#"><span id="rm-title">Roadmap</span></a></h1>'
     .'</div><div class="rm-tools">'
+    .'<button type="button" id="rm-fold" class="rm-text" title="Show the first level only">First level</button>'
+    .'<button type="button" id="rm-unfold" class="rm-text" title="Show every level">Unfold all</button>'
     .'<button type="button" id="rm-lines" class="rm-icon on" title="Dependency lines">'
     .'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 12c4-8 8 0 12-6"/><circle cx="2" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="14" cy="6" r="1.3" fill="currentColor" stroke="none"/></svg>'
     .'</button>'

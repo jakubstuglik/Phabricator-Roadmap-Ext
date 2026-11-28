@@ -16,6 +16,10 @@ final class RoadmapRemarkupBlockRule
     return 350;
   }
 
+  public function getRuleVersion() {
+    return 7;
+  }
+
   public function getMatchingLineCount(array $lines, $cursor) {
     $line = isset($lines[$cursor]) ? trim($lines[$cursor]) : '';
     if (self::matchLine($line) !== null) {
@@ -48,9 +52,12 @@ final class RoadmapRemarkupBlockRule
     $hide = phutil_tag('style', array(),
       '.phui-object-box:has(table.object-graph-table){display:none !important}');
     $frame = phutil_tag('iframe', array(
+      'id' => 'roadmap-frame',
       'src' => '/roadmap/embed/'.$task_id.'/',
       'title' => pht('Roadmap'),
-      'style' => 'width:100%;height:720px;border:0;border-radius:8px;background:#f4f5f7;',
+      'style' => 'display:block;width:100%;height:640px;border:0;border-radius:10px;background:#eef0f3;',
+      'allowfullscreen' => 'allowfullscreen',
+      'allow' => 'fullscreen',
     ));
     return array($hide, $frame);
   }
