@@ -13,6 +13,9 @@ final class RoadmapGraph {
     }
     self::triggerLib();
     $pattern = roadmap_release_pattern_from_text($root->getDescription());
+    $days_field = function_exists('roadmap_days_field_from_text')
+      ? roadmap_days_field_from_text($root->getDescription())
+      : null;
 
     $tasks = array($root->getPHID() => $root);
     $children = array();
@@ -141,7 +144,7 @@ final class RoadmapGraph {
         'points' => $task->getPoints(),
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
-        'fibonacci' => self::customNumber($task, array('fibonacci')),
+        'fibonacci' => self::customNumber($task, array('fibonacci'), $days_field),
         'hasRoadmap' => roadmap_has_trigger($description),
         'releases' => $releases,
         'subtaskIds' => $sub_ids,
@@ -187,6 +190,7 @@ final class RoadmapGraph {
     return array(
       'rootId' => (int)$root->getID(),
       'releasePattern' => $pattern,
+      'daysField' => $days_field,
       'tasks' => $records,
       'releases' => $release_projects,
     );
@@ -327,7 +331,12 @@ final class RoadmapGraph {
     }
     self::apply($viewer, $task, $xactions);
     if ($fibonacci) {
-      self::setCustomNumber($viewer, $task, 'fibonacci', (int)$fibonacci);
+      self::setCustomNumber(
+        $viewer,
+        $task,
+        'fibonacci',
+        (int)$fibonacci,
+        self::daysFieldFor($viewer, $root_id));
     }
     return self::load($viewer, $root_id);
   }
@@ -377,9 +386,9 @@ final class RoadmapGraph {
     throw new Exception(pht('This release has no Fibonacci days field.'));
   }
 
-  public static function setFibonacci(PhabricatorUser $viewer, $task_id, $value) {
+  public static function setFibonacci(PhabricatorUser $viewer, $task_id, $value, $exact = null) {
     $task = self::needTask($viewer, $task_id);
-    self::setCustomNumber($viewer, $task, 'fibonacci', (int)$value);
+    self::setCustomNumber($viewer, $task, 'fibonacci', (int)$value, $exact);
   }
 
   public static function duplicate(PhabricatorUser $viewer, $root_id, $task_id, $into_id) {
@@ -475,21 +484,14 @@ final class RoadmapGraph {
     return $task;
   }
 
-  private static function customNumber($object, array $needles) {
+  private static function customNumber($object, array $needles, $exact = null) {
     $fields = PhabricatorCustomField::getObjectFields(
       $object,
       PhabricatorCustomField::ROLE_VIEW);
     $fields->readFieldsFromStorage($object);
     foreach ($fields->getFields() as $key => $field) {
       $name = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
-      $hit = false;
-      foreach ($needles as $needle) {
-        if (stripos($key, $needle) !== false || stripos($name, $needle) !== false) {
-          $hit = true;
-          break;
-        }
-      }
-      if (!$hit) {
+      if (!self::fieldHit($key, $name, $needles, $exact)) {
         continue;
       }
       $value = $field->getValueForStorage();
@@ -500,11 +502,25 @@ final class RoadmapGraph {
     return null;
   }
 
+  private static function fieldHit($key, $name, array $needles, $exact) {
+    self::triggerLib();
+    if ($exact && function_exists('roadmap_field_is')) {
+      return roadmap_field_is($key, $name, $exact);
+    }
+    foreach ($needles as $needle) {
+      if (stripos($key, $needle) !== false || stripos($name, $needle) !== false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static function setCustomNumber(
     PhabricatorUser $viewer,
     ManiphestTask $task,
     $needle,
-    $value) {
+    $value,
+    $exact = null) {
 
     $fields = PhabricatorCustomField::getObjectFields(
       $task,
@@ -512,7 +528,7 @@ final class RoadmapGraph {
     $fields->readFieldsFromStorage($task);
     foreach ($fields->getFields() as $key => $field) {
       $name = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
-      if (stripos($key, $needle) === false && stripos($name, $needle) === false) {
+      if (!self::fieldHit($key, $name, array($needle), $exact)) {
         continue;
       }
       self::apply($viewer, $task, array(
@@ -581,15 +597,27 @@ final class RoadmapGraph {
   }
 
   public static function releasePatternFor(PhabricatorUser $viewer, $task_id) {
+    $task = self::triggerTask($viewer, $task_id);
+    if (!$task || !function_exists('roadmap_release_pattern_from_text')) {
+      return '/^2\\.\\d+$/';
+    }
+    return roadmap_release_pattern_from_text($task->getDescription());
+  }
+
+  public static function daysFieldFor(PhabricatorUser $viewer, $task_id) {
+    $task = self::triggerTask($viewer, $task_id);
+    if (!$task || !function_exists('roadmap_days_field_from_text')) {
+      return null;
+    }
+    return roadmap_days_field_from_text($task->getDescription());
+  }
+
+  private static function triggerTask(PhabricatorUser $viewer, $task_id) {
     self::triggerLib();
-    $task = id(new ManiphestTaskQuery())
+    return id(new ManiphestTaskQuery())
       ->setViewer($viewer)
       ->withIDs(array((int)$task_id))
       ->executeOne();
-    if (!$task) {
-      return roadmap_default_release_pattern();
-    }
-    return roadmap_release_pattern_from_text($task->getDescription());
   }
 
   public static function releaseProjects(PhabricatorUser $viewer, $pattern = null) {
@@ -629,8 +657,12 @@ final class RoadmapGraph {
   }
 
   private static function triggerLib() {
-    if (!function_exists('roadmap_release_pattern_from_text')) {
-      require_once '/opt/roadmap-lib/Roadmap.php';
+    if (function_exists('roadmap_release_pattern_from_text')) {
+      return;
+    }
+    $path = RoadmapApplication::libPath('Roadmap.php');
+    if (is_file($path)) {
+      require_once $path;
     }
   }
 

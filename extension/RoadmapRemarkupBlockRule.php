@@ -6,7 +6,7 @@
  *   RoadmapPhabricatorRender
  *   RoadmapPhabricatorRender T123
  *   RoadmapPhabricatorRender /^2\.\d+$/
- *   RoadmapPhabricatorRender T123 /^Sprint-\d+$/
+ *   RoadmapPhabricatorRender T123 /^Sprint-\d+$/ days:roadmap.fibonacci
  *
  * Everything else in the description is normal remarkup. With no task id,
  * the graph is the task whose text is being rendered.
@@ -19,7 +19,7 @@ final class RoadmapRemarkupBlockRule
   }
 
   public function getRuleVersion() {
-    return 8;
+    return 9;
   }
 
   public function getMatchingLineCount(array $lines, $cursor) {
@@ -66,7 +66,14 @@ final class RoadmapRemarkupBlockRule
 
   private static function matchLine($line) {
     if (!function_exists('roadmap_parse_trigger_line')) {
-      require_once '/opt/roadmap-lib/Roadmap.php';
+      $path = RoadmapApplication::libPath('Roadmap.php');
+      if (!is_file($path)) {
+        return null;
+      }
+      require_once $path;
+    }
+    if (!function_exists('roadmap_parse_trigger_line')) {
+      return null;
     }
     $parsed = roadmap_parse_trigger_line($line);
     if (!$parsed) {

@@ -6,10 +6,12 @@ A release board for stock Phabricator (2021 stable). Releases are project tags n
 RoadmapPhabricatorRender
 RoadmapPhabricatorRender T123
 RoadmapPhabricatorRender /^Sprint-\d+$/
-RoadmapPhabricatorRender T123 /^Sprint-\d+$/
+RoadmapPhabricatorRender T123 /^Sprint-\d+$/ days:roadmap.fibonacci
 ```
 
-The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. The board header shows that pattern. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place. The same renderer writes a standalone HTML file with the board JavaScript inlined.
+The task id, the release pattern, and `days:` may appear in any order. The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. The board header shows that pattern. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place.
+
+`days:` names the Maniphest custom field that stores Fibonacci days. Without it, the board uses the field whose key or name contains `fibonacci` (the demo field is `roadmap.fibonacci`, label "Fibonacci days"). The value is the field key from `maniphest.custom-field-definitions`, for example `days:roadmap.fibonacci`. A key Phabricator stores as `std:maniphest:roadmap.fibonacci` still matches. An empty or rejected `days:` value keeps the default field. The same renderer writes a standalone HTML file with the board JavaScript inlined.
 
 On the local demo, T34 uses `/^2\.\d+$/`, so the main board is unchanged. Q Security uses `/^2\.1[024]0$/`. Open T35 and 2.110 and 2.130 are not releases there. Q Speed uses `/^2\.1[157]0$/`, Q Import uses `/^2\.1[34]0$/`, and Q Billing uses `/^2\.1[2-7]0$/`.
 
@@ -29,7 +31,7 @@ Folding the current release uses that same rail. A curved arrow is drawn only be
 
 A card is indented only when its parent is in the same release. That card has an up arrow beside the name, with a gap so it is not on the title. The arrow scrolls to the parent and flashes the tile. It does not open that parent's own subtasks.
 
-A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in other releases follow as a comma-separated list, sorted by release and then by task number. Clicking another id scrolls to that release and flashes the tile.
+A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in other releases follow as a comma-separated list, sorted by release and then by task number. Clicking another id scrolls that tile into view, across and down, and flashes the whole tile.
 
 The **+** on the right of a tile opens the details. The fold button, when the tile has subtasks in this release, sits above the **+**. The left edge is the priority: wider means more severe. A task the viewer cannot see is still a tile: its number, and the title LOCKED.
 
@@ -69,6 +71,72 @@ On the local Docker demo, this writes the same kind of file without a token, usi
 ```
 docker exec phab-roadmap-phabricator-1 php /opt/phabricator-seed/export.php
 ```
+
+## Install on a Phabricator that is already running
+
+The embed is the PHP files in `extension/` plus the renderer in `lib/`. There is no database migration and no new application to enable. Phabricator loads every `.php` file under `phabricator/src/extensions/` on each request, including subdirectories. Those files have to parse. A task page that does not contain `RoadmapPhabricatorRender` stays a normal task page.
+
+From the Phabricator install directory (`/srv/phabricator` in the local image):
+
+```
+cp /path/to/Phabricator-Roadmap-Ext/extension/*.php src/extensions/
+cp -a /path/to/Phabricator-Roadmap-Ext/lib src/extensions/roadmap-lib
+```
+
+The web server user has to be able to read the copied files. Reload PHP so it picks them up. This image uses Apache:
+
+```
+sudo service apache2 reload
+```
+
+If PHP runs under php-fpm, reload that service instead.
+
+Fibonacci days and deadlines are ordinary Maniphest custom fields. The board renders without them. To add the fields this demo uses, merge them into the existing config. `bin/config set` replaces the whole value, so read it first and keep every field that is already there.
+
+```
+./bin/config get maniphest.custom-field-definitions
+./bin/config get projects.custom-field-definitions
+```
+
+On an install that has no custom fields yet, this is the demo set:
+
+```
+./bin/config set maniphest.custom-field-definitions --stdin <<'EOF'
+{
+  "roadmap.fibonacci": {
+    "name": "Fibonacci days",
+    "type": "int",
+    "caption": "Effort in Fibonacci days."
+  },
+  "roadmap.deadline": {
+    "name": "Deadline",
+    "type": "date",
+    "caption": "Target date used by the roadmap."
+  }
+}
+EOF
+./bin/config set projects.custom-field-definitions --stdin <<'EOF'
+{
+  "roadmap.capacity": {
+    "name": "Fibonacci days",
+    "type": "int",
+    "caption": "How many Fibonacci days this release can hold."
+  }
+}
+EOF
+```
+
+Release tags are projects. The default names are `2.` plus digits. Create those projects in Phabricator, or put a different pattern on the trigger line.
+
+Open a task, edit the description, and add a line of its own:
+
+```
+RoadmapPhabricatorRender
+```
+
+Save. The description shows the board in place of that line, and the stock Related Objects task graph is hidden. Opening `/roadmap/<id>/` shows the same board. A task with no such line does not load the board.
+
+The standalone HTML file is separate. It is built with `bin/roadmap.php` and does not have to be installed into Phabricator.
 
 ## Local demo
 

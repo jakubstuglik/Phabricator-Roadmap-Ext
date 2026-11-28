@@ -26,6 +26,19 @@ final class RoadmapApplication extends PhabricatorApplication {
     return true;
   }
 
+  public static function libPath($name) {
+    $name = ltrim((string)$name, '/');
+    $local = dirname(__FILE__).'/roadmap-lib/'.$name;
+    if (is_file($local)) {
+      return $local;
+    }
+    $mounted = '/opt/roadmap-lib/'.$name;
+    if (is_file($mounted)) {
+      return $mounted;
+    }
+    return $local;
+  }
+
   public function getRoutes() {
     return array(
       '/roadmap/' => array(

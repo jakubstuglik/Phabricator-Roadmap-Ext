@@ -65,12 +65,15 @@ function roadmap_params($path) {
   return $data;
 }
 
-function roadmap_aux_number($aux, $needle) {
+function roadmap_aux_number($aux, $needle, $exact = null) {
   if (!is_array($aux)) {
     return null;
   }
   foreach ($aux as $key => $value) {
-    if (stripos($key, $needle) === false) {
+    $hit = $exact
+      ? roadmap_field_is($key, '', $exact)
+      : (stripos($key, $needle) !== false);
+    if (!$hit) {
       continue;
     }
     if (is_numeric($value) && (int)$value > 0) {
@@ -156,9 +159,11 @@ final class RoadmapConduit {
     }
     $this->fetchProjects($project_phids);
     $pattern = roadmap_default_release_pattern();
+    $days_field = null;
     foreach ($this->tasks as $task) {
       if ((int)$task['id'] === (int)$root_id && !empty($task['description'])) {
         $pattern = roadmap_release_pattern_from_text($task['description']);
+        $days_field = roadmap_days_field_from_text($task['description']);
         break;
       }
     }
@@ -230,7 +235,8 @@ final class RoadmapConduit {
         'dueEpoch' => $due,
         'fibonacci' => roadmap_aux_number(
           isset($task['auxiliary']) ? $task['auxiliary'] : array(),
-          'fibonacci'),
+          'fibonacci',
+          $days_field),
         'hasRoadmap' => !empty($task['description']) &&
           roadmap_has_trigger($task['description']),
         'releases' => $rels,
@@ -244,6 +250,7 @@ final class RoadmapConduit {
       'mode' => 'standalone',
       'rootId' => (int)$root_id,
       'releasePattern' => $pattern,
+      'daysField' => $days_field,
       'api' => null,
       'csrf' => null,
       'conduit' => null,

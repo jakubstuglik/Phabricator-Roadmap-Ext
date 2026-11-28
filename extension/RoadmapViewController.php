@@ -14,7 +14,11 @@ final class RoadmapViewController extends PhabricatorController {
     $graph['csrf'] = $viewer->getCSRFToken();
     $graph['conduit'] = null;
 
-    require_once '/opt/roadmap-lib/page.php';
+    $page = RoadmapApplication::libPath('page.php');
+    if (!is_file($page)) {
+      return new Aphront404Response();
+    }
+    require_once $page;
     $html = roadmap_board_html(
       json_encode($graph),
       false);

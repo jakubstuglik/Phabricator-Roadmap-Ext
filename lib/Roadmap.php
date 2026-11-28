@@ -165,23 +165,74 @@ function roadmap_release_pattern_ok($pattern) {
   return substr($pattern, 1, $end - 1) !== '';
 }
 
+function roadmap_days_field_ok($field) {
+  return is_string($field)
+    && $field !== ''
+    && strlen($field) <= 80
+    && preg_match('/^[A-Za-z0-9_.:-]+$/', $field);
+}
+
 function roadmap_parse_trigger_line($line) {
   $line = trim((string)$line);
   $matches = array();
-  if (!preg_match(
-    '/^RoadmapPhabricatorRender(?:\\s+T(\\d+))?(?:\\s+(\\/.*\\/[A-Za-z]*))?\\s*$/',
-    $line,
-    $matches)) {
+  if (!preg_match('/^RoadmapPhabricatorRender(?:\\s+(.*))?$/', $line, $matches)) {
     return null;
   }
-  $pattern = !empty($matches[2]) ? $matches[2] : roadmap_default_release_pattern();
+  $rest = isset($matches[1]) ? trim($matches[1]) : '';
+  $task = 0;
+  $pattern = null;
+  $days = null;
+  if ($rest !== '') {
+    foreach (preg_split('/\\s+/', $rest) as $part) {
+      $task_match = array();
+      if (!$task && preg_match('/^T(\\d+)$/', $part, $task_match)) {
+        $task = (int)$task_match[1];
+        continue;
+      }
+      if ($pattern === null && strlen($part) >= 2 && $part[0] === '/' && strrpos($part, '/') > 0) {
+        $pattern = $part;
+        continue;
+      }
+      if ($days === null && stripos($part, 'days:') === 0) {
+        $candidate = substr($part, 5);
+        $days = roadmap_days_field_ok($candidate) ? $candidate : null;
+        continue;
+      }
+      return null;
+    }
+  }
   if (!roadmap_release_pattern_ok($pattern)) {
     $pattern = roadmap_default_release_pattern();
   }
   return array(
-    'task' => !empty($matches[1]) ? (int)$matches[1] : 0,
+    'task' => $task,
     'pattern' => $pattern,
+    'days' => $days,
   );
+}
+
+function roadmap_days_field_from_text($text) {
+  $lines = preg_split('/\r\n|\n|\r/', (string)$text);
+  foreach ($lines as $line) {
+    $parsed = roadmap_parse_trigger_line($line);
+    if ($parsed) {
+      return $parsed['days'];
+    }
+  }
+  return null;
+}
+
+function roadmap_field_is($key, $name, $exact) {
+  if (!roadmap_days_field_ok($exact)) {
+    return false;
+  }
+  if ((string)$key === $exact || strcasecmp((string)$name, $exact) === 0) {
+    return true;
+  }
+  $suffix = ':'.$exact;
+  $key = (string)$key;
+  $length = strlen($suffix);
+  return strlen($key) >= $length && substr($key, -$length) === $suffix;
 }
 
 function roadmap_release_pattern_from_text($text) {
