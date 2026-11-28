@@ -101,4 +101,31 @@ foreach ($release_names as $name) {
   echo "Created release project {$name}.\n";
 }
 
+$found_password = false;
+foreach (id(new PhabricatorAuthProviderConfig())->loadAll() as $row) {
+  if ($row->getProviderClass() !== 'PhabricatorPasswordAuthProvider') {
+    continue;
+  }
+  $found_password = true;
+  if (!$row->getIsEnabled()) {
+    $row->setIsEnabled(1);
+    $row->setShouldAllowLogin(1);
+    $row->save();
+    echo "Enabled the existing password provider.\n";
+  }
+}
+if (!$found_password) {
+  $password_config = id(new PhabricatorPasswordAuthProvider())
+    ->getDefaultProviderConfig();
+  $password_config
+    ->setProviderType('password')
+    ->setProviderDomain('self')
+    ->setShouldAllowLogin(1)
+    ->setShouldAllowRegistration(1)
+    ->setShouldAllowLink(0)
+    ->setShouldAllowUnlink(0)
+    ->save();
+  echo "Enabled username/password login.\n";
+}
+
 echo "Seed complete.\n";
