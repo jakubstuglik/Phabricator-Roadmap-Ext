@@ -1,0 +1,8 @@
+# Docker named volumes live in the engine, not here.
+# Ignore editor noise only.
+*.log
+
+# Generated roadmap page and the local Conduit token.
+out/
+
+.idea/

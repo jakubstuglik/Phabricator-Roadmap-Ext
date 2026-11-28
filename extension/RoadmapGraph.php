@@ -1,0 +1,351 @@
+<?php
+
+final class RoadmapGraph {
+
+  public static function load(PhabricatorUser $viewer, $task_id) {
+    $root = id(new ManiphestTaskQuery())
+      ->setViewer($viewer)
+      ->withIDs(array((int)$task_id))
+      ->needProjectPHIDs(true)
+      ->executeOne();
+    if (!$root) {
+      return null;
+    }
+
+    $tasks = array($root->getPHID() => $root);
+    $children = array();
+    $queue = array($root->getPHID());
+    $guard = 0;
+    while ($queue && $guard < 200) {
+      $guard++;
+      $phid = array_shift($queue);
+      $task = $tasks[$phid];
+      $edge_type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
+      $edges = id(new PhabricatorEdgeQuery())
+        ->withSourcePHIDs(array($phid))
+        ->withEdgeTypes(array($edge_type));
+      $edges->execute();
+      $child_phids = $edges->getDestinationPHIDs(array($phid), array($edge_type));
+      $children[$phid] = $child_phids;
+      if (!$child_phids) {
+        continue;
+      }
+      $missing = array();
+      foreach ($child_phids as $child_phid) {
+        if (empty($tasks[$child_phid])) {
+          $missing[] = $child_phid;
+        }
+      }
+      if (!$missing) {
+        continue;
+      }
+      $loaded = id(new ManiphestTaskQuery())
+        ->setViewer($viewer)
+        ->withPHIDs($missing)
+        ->needProjectPHIDs(true)
+        ->execute();
+      foreach ($loaded as $child) {
+        $tasks[$child->getPHID()] = $child;
+        $queue[] = $child->getPHID();
+      }
+    }
+
+    $parents = array();
+    foreach ($children as $parent_phid => $child_phids) {
+      foreach ($child_phids as $child_phid) {
+        if (empty($parents[$child_phid])) {
+          $parents[$child_phid] = array();
+        }
+        $parents[$child_phid][] = $parent_phid;
+      }
+    }
+
+    $project_phids = array();
+    foreach ($tasks as $task) {
+      foreach ($task->getProjectPHIDs() as $project_phid) {
+        $project_phids[$project_phid] = $project_phid;
+      }
+    }
+    $project_names = self::projectNames($viewer, array_values($project_phids));
+    $release_projects = self::releaseProjects($viewer);
+
+    $owner_phids = array();
+    foreach ($tasks as $task) {
+      if ($task->getOwnerPHID()) {
+        $owner_phids[$task->getOwnerPHID()] = $task->getOwnerPHID();
+      }
+    }
+    $owners = array();
+    if ($owner_phids) {
+      $users = id(new PhabricatorPeopleQuery())
+        ->setViewer($viewer)
+        ->withPHIDs(array_values($owner_phids))
+        ->execute();
+      foreach ($users as $user) {
+        $owners[$user->getPHID()] = $user->getUsername();
+      }
+    }
+
+    $records = array();
+    foreach ($tasks as $phid => $task) {
+      $releases = array();
+      foreach ($task->getProjectPHIDs() as $project_phid) {
+        if (empty($project_names[$project_phid])) {
+          continue;
+        }
+        $name = $project_names[$project_phid];
+        if (preg_match('/^2\\.\\d+$/', $name)) {
+          $releases[] = $name;
+        }
+      }
+      sort($releases, SORT_NATURAL);
+      $sub_ids = array();
+      foreach (idx($children, $phid, array()) as $child_phid) {
+        if (isset($tasks[$child_phid])) {
+          $sub_ids[] = (int)$tasks[$child_phid]->getID();
+        }
+      }
+      $parent_ids = array();
+      foreach (idx($parents, $phid, array()) as $parent_phid) {
+        if (isset($tasks[$parent_phid])) {
+          $parent_ids[] = (int)$tasks[$parent_phid]->getID();
+        }
+      }
+      $due = self::deadline($task);
+      $records[] = array(
+        'id' => (int)$task->getID(),
+        'phid' => $task->getPHID(),
+        'monogram' => 'T'.$task->getID(),
+        'title' => $task->getTitle(),
+        'status' => $task->getStatus(),
+        'statusName' => ManiphestTaskStatus::getTaskStatusName($task->getStatus()),
+        'closed' => (bool)$task->isClosed(),
+        'owner' => idx($owners, $task->getOwnerPHID()),
+        'priority' => ManiphestTaskPriority::getTaskPriorityName($task->getPriority()),
+        'priorityValue' => (int)$task->getPriority(),
+        'points' => $task->getPoints(),
+        'due' => $due ? gmdate('Y-m-d', $due) : null,
+        'dueEpoch' => $due,
+        'releases' => $releases,
+        'subtaskIds' => $sub_ids,
+        'parentIds' => $parent_ids,
+        'uri' => PhabricatorEnv::getProductionURI('/T'.$task->getID()),
+        'isRoot' => $phid === $root->getPHID(),
+      );
+    }
+
+    return array(
+      'rootId' => (int)$root->getID(),
+      'tasks' => $records,
+      'releases' => $release_projects,
+    );
+  }
+
+  public static function move(PhabricatorUser $viewer, $root_id, $task_id, $release) {
+    $task = self::needTask($viewer, $task_id);
+    $releases = self::releaseProjects($viewer);
+    $by_phid = array();
+    $by_name = array();
+    foreach ($releases as $row) {
+      $by_phid[$row['phid']] = $row['name'];
+      $by_name[$row['name']] = $row['phid'];
+    }
+    $remove = array();
+    foreach ($task->getProjectPHIDs() as $phid) {
+      if (isset($by_phid[$phid])) {
+        $remove[$phid] = $phid;
+      }
+    }
+    $add = array();
+    if ($release) {
+      if (empty($by_name[$release])) {
+        throw new Exception(pht('Unknown release %s.', $release));
+      }
+      $phid = $by_name[$release];
+      $add[$phid] = $phid;
+      unset($remove[$phid]);
+    }
+    $value = array();
+    if ($add) {
+      $value['+'] = $add;
+    }
+    if ($remove) {
+      $value['-'] = $remove;
+    }
+    if ($value) {
+      self::apply($viewer, $task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue(
+            'edge:type',
+            PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue($value),
+      ));
+    }
+    return self::load($viewer, $root_id);
+  }
+
+  public static function create(
+    PhabricatorUser $viewer,
+    $root_id,
+    $title,
+    $anchor_id,
+    $release) {
+
+    $anchor = null;
+    $parent_phid = null;
+    if ($anchor_id) {
+      $anchor = self::needTask($viewer, $anchor_id);
+      $parent_type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
+      $edges = id(new PhabricatorEdgeQuery())
+        ->withSourcePHIDs(array($anchor->getPHID()))
+        ->withEdgeTypes(array($parent_type));
+      $edges->execute();
+      $parent_phids = $edges->getDestinationPHIDs(
+        array($anchor->getPHID()),
+        array($parent_type));
+      $parent_phid = $parent_phids ? head($parent_phids) : $anchor->getPHID();
+      if (!$release) {
+        $release = self::primaryRelease($viewer, $anchor);
+      }
+    }
+
+    $task = ManiphestTask::initializeNewTask($viewer);
+    $xactions = array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskTitleTransaction::TRANSACTIONTYPE)
+        ->setNewValue($title),
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskDescriptionTransaction::TRANSACTIONTYPE)
+        ->setNewValue(''),
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
+        ->setNewValue('open'),
+    );
+    if ($release) {
+      $phid = self::releasePHID($viewer, $release);
+      if ($phid) {
+        $xactions[] = id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue(
+            'edge:type',
+            PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue(array('=' => array($phid => $phid)));
+      }
+    }
+    if ($parent_phid) {
+      $xactions[] = id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskParentTransaction::TRANSACTIONTYPE)
+        ->setNewValue($parent_phid);
+    }
+    self::apply($viewer, $task, $xactions);
+    return self::load($viewer, $root_id);
+  }
+
+  public static function duplicate(PhabricatorUser $viewer, $root_id, $task_id, $into_id) {
+    $task = self::needTask($viewer, $task_id);
+    $into = self::needTask($viewer, $into_id);
+    self::apply($viewer, $task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskMergedIntoTransaction::TRANSACTIONTYPE)
+        ->setNewValue($into->getPHID()),
+    ));
+    return self::load($viewer, $root_id);
+  }
+
+  private static function apply(PhabricatorUser $viewer, ManiphestTask $task, array $xactions) {
+    id(new ManiphestTransactionEditor())
+      ->setActor($viewer)
+      ->setContentSource(
+        PhabricatorContentSource::newForSource(
+          PhabricatorConsoleContentSource::SOURCECONST))
+      ->setContinueOnNoEffect(true)
+      ->setContinueOnMissingFields(true)
+      ->applyTransactions($task, $xactions);
+  }
+
+  private static function needTask(PhabricatorUser $viewer, $task_id) {
+    $task = id(new ManiphestTaskQuery())
+      ->setViewer($viewer)
+      ->withIDs(array((int)$task_id))
+      ->needProjectPHIDs(true)
+      ->executeOne();
+    if (!$task) {
+      throw new Exception(pht('Task T%s was not found.', $task_id));
+    }
+    return $task;
+  }
+
+  private static function deadline(ManiphestTask $task) {
+    $fields = PhabricatorCustomField::getObjectFields(
+      $task,
+      PhabricatorCustomField::ROLE_VIEW);
+    $fields->readFieldsFromStorage($task);
+    foreach ($fields->getFields() as $key => $field) {
+      if (stripos($key, 'deadline') === false && stripos($key, 'due') === false) {
+        continue;
+      }
+      $value = $field->getValueForStorage();
+      if (is_numeric($value) && (int)$value > 0) {
+        return (int)$value;
+      }
+    }
+    return null;
+  }
+
+  private static function projectNames(PhabricatorUser $viewer, array $phids) {
+    if (!$phids) {
+      return array();
+    }
+    $projects = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer)
+      ->withPHIDs($phids)
+      ->execute();
+    $names = array();
+    foreach ($projects as $project) {
+      $names[$project->getPHID()] = $project->getName();
+    }
+    return $names;
+  }
+
+  public static function releaseProjects(PhabricatorUser $viewer) {
+    $projects = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer)
+      ->withNamePrefixes(array('2.'))
+      ->execute();
+    $rows = array();
+    foreach ($projects as $project) {
+      $name = $project->getName();
+      if (!preg_match('/^2\\.\\d+$/', $name)) {
+        continue;
+      }
+      $rows[] = array(
+        'name' => $name,
+        'phid' => $project->getPHID(),
+      );
+    }
+    return $rows;
+  }
+
+  private static function releasePHID(PhabricatorUser $viewer, $name) {
+    foreach (self::releaseProjects($viewer) as $row) {
+      if ($row['name'] === $name) {
+        return $row['phid'];
+      }
+    }
+    return null;
+  }
+
+  private static function primaryRelease(PhabricatorUser $viewer, ManiphestTask $task) {
+    $names = self::projectNames($viewer, $task->getProjectPHIDs());
+    $releases = array();
+    foreach ($names as $name) {
+      if (preg_match('/^2\\.\\d+$/', $name)) {
+        $releases[] = $name;
+      }
+    }
+    sort($releases, SORT_NATURAL);
+    return $releases ? $releases[0] : null;
+  }
+
+}

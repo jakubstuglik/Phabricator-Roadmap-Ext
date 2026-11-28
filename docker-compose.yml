@@ -1,0 +1,68 @@
+name: phab-roadmap
+
+# Stock Phabricator, same commits as the company install (2021 Week 11):
+#   phabricator e7d3bae2cc3fb5f462a6304dd0c243740442cdf9
+#   arcanist    5d9e971ab0e0ac0b7b15f4023336a253e78a60e1
+#   PHP 5.6
+#
+# Open http://phabricator.localtest.me:8088/
+# Phabricator rejects a Host header with no dot, so plain localhost will not do.
+# Login: admin / Roadmap-Dev-2021
+# Release tags are projects named 2.140, 2.150, and 2.200.
+
+services:
+  mysql:
+    image: mysql:5.7
+    environment:
+      MYSQL_ROOT_PASSWORD: phabricator
+      MYSQL_ROOT_HOST: "%"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --sql-mode=STRICT_ALL_TABLES
+      - --max-allowed-packet=33554432
+      - --innodb-large-prefix=1
+      - --innodb-file-format=Barracuda
+      - --innodb-file-per-table=1
+      - --explicit_defaults_for_timestamp=1
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pphabricator", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  phabricator:
+    build: ./docker/phabricator
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8088:80"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_USER: root
+      MYSQL_PASS: phabricator
+      PHABRICATOR_URI: http://phabricator.localtest.me:8088/
+    volumes:
+      - phab-conf:/srv/phabricator/conf/local
+      - phab-repo:/var/repo
+      # Host copy of the extension. Phabricator loads every PHP class here.
+      - ./extension:/srv/phabricator/src/extensions
+      - ./lib:/opt/roadmap-lib:ro
+      - ./bin:/opt/roadmap-bin:ro
+      - ./out:/opt/roadmap-out
+      - ./docker/phabricator:/opt/phabricator-seed:ro
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 180s
+
+volumes:
+  db:
+  phab-conf:
+  phab-repo:

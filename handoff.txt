@@ -1,0 +1,135 @@
+**Handoff for Grok Build — Phabricator/Phorge Roadmap Remarkup Extension**
+
+Paste the block below into Grok Build (or use it as the project brief). It is written so the agent can start scaffolding immediately.
+
+---
+
+### Goal
+Build a Phorge (or Phabricator) extension that adds a custom Remarkup block rendering a clean, hierarchical roadmap/progress view of a task and its subtasks.
+
+The view should show:
+- Nested subtasks (depth-limited)
+- Status with colors (open / in progress / closed / blocked)
+- On-time / late indicators (based on due date or custom field)
+- Release assignment (via project tag or custom field)
+- Foldable sections (`<details>`) for extra details
+- Professional look using Phabricator’s own color language and simple CSS
+
+Optionally hide the stock Task Graph on these epic/roadmap tasks.
+
+### Recommended architecture
+- Custom `PhabricatorRemarkupCustomBlockRule` (or InlineRule) auto-discovered by Phorge.
+- Optional small CSS/JS to hide the stock Task Graph when a task has a specific project tag, subtype, or custom field.
+- Supporting pieces (can be done later or in parallel):
+  - Task subtype “Epic” or “Roadmap”
+  - Custom fields: Target Date, Release, Story Points (if needed)
+
+### Project structure (start with the simple method)
+```
+phorge/src/extensions/
+  RoadmapRemarkupBlockRule.php
+  roadmap-styles.css          (optional, loaded via Celerity or injected)
+```
+
+Later you can move it to a proper libphutil library and load it with `load-libraries`.
+
+### Core class skeleton (start here)
+```php
+<?php
+
+final class RoadmapRemarkupBlockRule extends PhabricatorRemarkupCustomBlockRule {
+
+  public function getPriority() {
+    return 300; // before default block
+  }
+
+  public function getMatchingLineCount(array $lines, $cursor) {
+    // Match a block starting with "roadmap" or "{roadmap}"
+    // Implement simple matching so it activates on:
+    //   roadmap
+    //   roadmap T123
+    //   {roadmap}
+    return 1; // or more if multi-line
+  }
+
+  public function markupText($text, $children) {
+    $viewer = $this->getEngine()->getConfig('viewer');
+    if (!$viewer) {
+      return $text;
+    }
+
+    // Determine which task to render (current context or explicit Tnnn)
+    $task = $this->loadTargetTask($text, $viewer);
+    if (!$task) {
+      return $text;
+    }
+
+    $tree = $this->buildTaskTree($task, $viewer, 3); // max depth 3
+    $html = $this->renderTree($tree, $viewer);
+
+    return $this->getEngine()->storeText($html);
+  }
+
+  private function loadTargetTask($text, PhabricatorUser $viewer) {
+    // Parse T123 if present, otherwise use context object if it is a task
+    // Use ManiphestTaskQuery->setViewer($viewer)
+  }
+
+  private function buildTaskTree(ManiphestTask $task, PhabricatorUser $viewer, $maxDepth) {
+    // Use PhabricatorEdgeQuery for ManiphestTaskDependsOnTaskEdgeType
+    // Recurse with depth limit
+    // Load full tasks with ManiphestTaskQuery->setViewer($viewer)
+  }
+
+  private function renderTree(array $node, PhabricatorUser $viewer) {
+    // Build HTML with phutil_tag / javelin_tag
+    // - progress bar (closed / total)
+    // - status pill with color class
+    // - late badge if past due date
+    // - release tag
+    // - <details> for children or extra info
+    // Return PhutilSafeHTML
+  }
+}
+```
+
+### Data & permissions notes
+- Always pass `$viewer` to queries (`setViewer()`). Invisible tasks are filtered automatically.
+- Edges: `ManiphestTaskDependsOnTaskEdgeType::EDGECONST` (subtasks) and the reverse for parents.
+- Due dates / release: prefer a custom field; fall back to project tags or priority if needed.
+- Limit depth (2–3) and consider simple caching if the tree is large.
+
+### Hiding the stock Task Graph
+Add a small CSS rule (or a Javelin behavior) that hides the graph container when the task has a specific marker (e.g. project `#roadmap` or subtype `epic`). Typical selector targets the property section that contains the graph; inspect the live page and adjust.
+
+### Installation & testing
+1. Place the PHP file in `phorge/src/extensions/`.
+2. Restart PHP-FPM / Apache or clear caches (`./bin/cache purge` if needed).
+3. On a task description or comment write:
+   ```
+   roadmap
+   ```
+   or
+   ```
+   roadmap T123
+   ```
+4. Verify permissions by viewing as different users.
+5. Check performance on a task with many nested subtasks.
+
+### Recommended next steps for Grok Build
+1. Scaffold the `RoadmapRemarkupBlockRule` class with working matching and basic tree rendering.
+2. Implement `buildTaskTree` + `renderTree` with color-coded status and `<details>`.
+3. Add a minimal CSS file for progress bars and status pills (using Phabricator’s existing color variables where possible).
+4. Add the CSS hide for the stock Task Graph.
+5. Document the required subtype / custom fields.
+6. Provide a short README with install steps.
+
+### References
+- Custom Remarkup rules: `PhabricatorRemarkupCustomBlockRule`
+- Markup engine viewer: `$engine->getConfig('viewer')`
+- Task queries: `ManiphestTaskQuery`
+- Edge queries: `PhabricatorEdgeQuery`
+- Safe HTML: `phutil_tag()`, `phutil_safe_html()`
+- Extension loading: drop-in `src/extensions/` or `load-libraries`
+
+Start by implementing the skeleton above and a simple two-level tree with colored status. That is enough to validate the approach before adding polish and the stock-graph hide.
