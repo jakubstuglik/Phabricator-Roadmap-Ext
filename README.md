@@ -39,7 +39,7 @@ The **+** on the right of a tile opens the details. The fold button, when the ti
 
 ## Menus
 
-Right-click a tile for Set release, Edit task, Add task, Close, Close as duplicate, and Open. Edit task opens the standard Maniphest edit dialog. When it closes, the board reloads and the folds stay. If the edit moved the task into a folded release, that release opens, and the tile is scrolled into view and flashed.
+Right-click a tile for Set release, Edit task, Add task, Close, Close as duplicate, and Open. Edit task opens the Maniphest edit page in its own window. The roadmap page stays where it is. When the edit is saved, or that window is closed, the board reloads and the folds stay. If the edit moved the task into a folded release, that release opens, and the tile is scrolled into view and flashed.
 
 ![Task tile menu, including Edit task](docs/screenshots/menu-task.png)
 
