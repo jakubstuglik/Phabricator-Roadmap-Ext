@@ -25,7 +25,7 @@ The board has to stay readable with many nested tasks, and a drag has to make an
 - Dropping a card on another card makes it a subtask of that card. A dashed placeholder shows the landing spot.
 - Dropping the placeholder on the main level of a column, outside any task's subtask nest, makes the roadmap task the parent, so the card is no longer nested under a work item. The column sets the release tag.
 - A card cannot be dropped onto itself or onto one of its own subtasks.
-- "Add task" and "Set Fibonacci days" open Phabricator dialogs. Task numbers are links that open in a new tab.
+- "Add task", "Set Fibonacci days", and "Set release" open Phabricator dialogs. Saving a new release moves the task and reloads the board. Saving the release it already has does not write a tag change. Task numbers are links that open in a new tab.
 - Fold, unfold, and the First level / Unfold all buttons animate the height of the block. They do not jump.
 
 ## Consequences

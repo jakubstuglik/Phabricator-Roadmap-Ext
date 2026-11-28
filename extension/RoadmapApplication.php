@@ -34,6 +34,7 @@ final class RoadmapApplication extends PhabricatorApplication {
         'api/(?P<id>[1-9]\d*)/' => 'RoadmapAPIController',
         'dialog/create/' => 'RoadmapCreateDialogController',
         'dialog/capacity/' => 'RoadmapCapacityDialogController',
+        'dialog/release/' => 'RoadmapReleaseDialogController',
         '(?P<id>[1-9]\d*)/' => 'RoadmapViewController',
       ),
     );
