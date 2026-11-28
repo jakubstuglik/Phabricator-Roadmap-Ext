@@ -1,45 +1,57 @@
 # Phabricator Roadmap
 
-A release board for stock Phabricator (2021 stable). Releases are project tags named `2.xxx`. A task whose description contains the exact line `RoadmapPhabricatorRender` embeds the board. The same renderer writes a standalone HTML file.
+A release board for stock Phabricator (2021 stable). Releases are project tags named `2.xxx`. A task whose description contains the exact line `RoadmapPhabricatorRender` embeds the board. The same renderer writes a standalone HTML file with the board JavaScript inlined.
 
-The board in these shots is the local demo, T34 Quality program. The current release is the tag on that task, 2.120, and that column is green. Future releases are blue. Past releases are slate and start folded.
+The shots below are the local demo, T34 Quality program. The current release is the tag on that task, 2.120, and that column is green. Future releases are blue. Past releases are slate and start folded.
 
 ## Folded releases
 
-Past releases start as a 40px rail. Unfold all opens the other columns and the nested tasks. It leaves past releases folded. Open a past release with the arrow on that column. The red dot is an open task still sitting in that release, on every column that has one.
+Past releases start as a 40px rail. Unfold all opens the other columns and the nested tasks. It leaves past releases folded. Open a past release with the arrow on that column. Every release shows how many tasks are still open. The count is red when it is at least one, and a grey circle with a white 0 when nothing is open. A thin grey dashed line separates the bands.
 
-![Past releases folded to a narrow rail](docs/screenshots/folded.png)
+![Past releases folded. 2.100 shows a grey 0. The current column is green.](docs/screenshots/folded.png)
 
-Folding the current release uses that same rail.
+Folding the current release uses that same rail. A curved arrow is drawn only between neighbouring releases. A folded band does not count as a neighbour in between, so the arrow crosses it and disappears once that band is opened.
 
-![Current release folded](docs/screenshots/folded-current.png)
+![Current release folded to a rail. An arrow crosses it to the next open release.](docs/screenshots/folded-current.png)
 
 ## Open board
 
-A card is indented only when its parent is in the same release. A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in another release follow as a comma-separated list. Clicking another id unfolds that release, scrolls to the tile, and flashes it. The left edge is the priority: wider means more severe.
+A card is indented only when its parent is in the same release. That card has an up arrow beside the name, with a gap so it is not on the title. The arrow scrolls to the parent and flashes the tile. It does not open that parent's own subtasks.
 
-![Board with releases unfolded](docs/screenshots/open.png)
+A parent in another release stays on the left of the chain. The id of this tile is framed. Direct subtasks in other releases follow as a comma-separated list, sorted by release and then by task number. Clicking another id scrolls to that release and flashes the tile.
+
+The **+** on the right of a tile opens the details. The fold button, when the tile has subtasks in this release, sits above the **+**. The left edge is the priority: wider means more severe. A task the viewer cannot see is still a tile: its number, and the title LOCKED.
+
+![Unfold all left 2.100 folded. 2.110 was opened with its own arrow.](docs/screenshots/open.png)
 
 ## Priority
 
 Unbreak Now is the widest pink rail, then Needs Triage (violet), High (red), Normal (orange), Low (yellow), Wishlist (blue). Closed titles are grey and struck through. The rail color does not change when a task is closed.
 
-![Priority rails on the current release](docs/screenshots/priority.png)
+![Priority rails, the chain, and the buttons on the current release](docs/screenshots/priority.png)
 
 ## Static HTML
 
-Generating the file is the only step that talks to Phabricator. The file inlines the board JavaScript. Opening it does not drag, edit, or call the API.
+Generating the file is the only step that talks to Phabricator. Opening the file does not drag, edit, or call the API.
 
 1. Copy `params.example.json` to `params.json` in the repository root. `params.json` is not committed.
-2. Set `address` to the Phabricator site URL, for example `http://phabricator.localtest.me:8088/`.
+
+```json
+{
+  "address": "http://phabricator.localtest.me:8088/",
+  "token": "api-token-from-phabricator"
+}
+```
+
+2. Set `address` to the Phabricator site URL. A trailing slash is optional.
 3. Set `token` to a Conduit API token. In Phabricator open Settings, then Conduit API Tokens, and generate a token. Paste the token value. Do not commit it.
-4. From the repository root, render one roadmap task:
+4. From the repository root, render one roadmap task. The task is the one whose description contains the line `RoadmapPhabricatorRender`.
 
 ```
 php bin/roadmap.php --task T34 --out out/roadmap.html
 ```
 
-`T34` is the task whose description contains `RoadmapPhabricatorRender`. The command reads `address` and `token` from `params.json`. Use `--params path/to/params.json` when the file lives somewhere else. Open `out/roadmap.html` in a browser.
+The command reads `address` and `token` from `params.json`. Use `--params path/to/params.json` when the file lives somewhere else. The HTML file includes the board JavaScript. Open `out/roadmap.html` in a browser.
 
 On the local Docker demo, this writes the same kind of file without a token, using the tasks already in that Phabricator:
 
