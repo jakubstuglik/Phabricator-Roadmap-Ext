@@ -6,7 +6,7 @@ The board in these shots is the local demo, T34 Quality program. The current rel
 
 ## Folded releases
 
-Past releases start as a 40px rail. Folding any other release does the same. The red dot is an open task still sitting in that release.
+Past releases start as a 40px rail. Unfold all opens the other columns and the nested tasks. It leaves past releases folded. Open a past release with the arrow on that column. The red dot is an open task still sitting in that release, on every column that has one.
 
 ![Past releases folded to a narrow rail](docs/screenshots/folded.png)
 
@@ -26,14 +26,33 @@ Unbreak Now is the widest pink rail, then Needs Triage (violet), High (red), Nor
 
 ![Priority rails on the current release](docs/screenshots/priority.png)
 
+## Static HTML
+
+Generating the file is the only step that talks to Phabricator. The file inlines the board JavaScript. Opening it does not drag, edit, or call the API.
+
+1. Copy `params.example.json` to `params.json` in the repository root. `params.json` is not committed.
+2. Set `address` to the Phabricator site URL, for example `http://phabricator.localtest.me:8088/`.
+3. Set `token` to a Conduit API token. In Phabricator open Settings, then Conduit API Tokens, and generate a token. Paste the token value. Do not commit it.
+4. From the repository root, render one roadmap task:
+
+```
+php bin/roadmap.php --task T34 --out out/roadmap.html
+```
+
+`T34` is the task whose description contains `RoadmapPhabricatorRender`. The command reads `address` and `token` from `params.json`. Use `--params path/to/params.json` when the file lives somewhere else. Open `out/roadmap.html` in a browser.
+
+On the local Docker demo, this writes the same kind of file without a token, using the tasks already in that Phabricator:
+
+```
+docker exec phab-roadmap-phabricator-1 php /opt/phabricator-seed/export.php
+```
+
 ## Local demo
 
 ```
 docker compose up -d
 ```
 
-Open [http://phabricator.localtest.me:8088/T34](http://phabricator.localtest.me:8088/T34). The standalone file is `out/roadmap.html`. Generating it is the only step that reads Phabricator. The file itself does not drag, edit, or call the API.
-
-Copy `params.example.json` to `params.json` and set `address` and `token`. `php bin/roadmap.php --task T34 --out out/roadmap.html` reads that file.
+Open [http://phabricator.localtest.me:8088/T34](http://phabricator.localtest.me:8088/T34). The admin user is created by `docker/phabricator/seed.php`.
 
 Decisions are in `docs/adr/`.
