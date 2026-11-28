@@ -10,7 +10,7 @@ The board has to stay readable with many nested tasks, and a drag has to make an
 
 ## Decision
 
-- Past release columns start folded. A folded release is a 40px rail: the name reads upward, the unfold arrow stays, and an open count shows when work is still open. Unfolding restores the full column width. Past columns are a cool slate, not a warm brown.
+- Past release columns start folded on every load. Folding or unfolding a release animates the band width and its height. A folded release is a 40px rail: the name reads upward, the unfold arrow stays, and an open count shows when work is still open. Unfolding restores the full column width. Past columns are a cool slate, not a warm brown.
 - The left edge of a card is a priority rail. A more severe priority is wider and hotter: Unbreak Now, Needs Triage, High, Normal, Low, Wishlist.
 - Dragging a card whose parent sits in another release does not clear that parent. A drop on a tile, or in the strip just under that tile, makes the card a subtask of that tile. A drop on the open column, outside every tile, clears a parent only when that parent is already in the same release.
 - Closed task titles are struck through and grey.

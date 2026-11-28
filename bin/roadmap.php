@@ -2,10 +2,13 @@
 
 /**
  * Build a standalone roadmap HTML file from Phabricator Conduit.
- * Viewing the file does not call the API. Dragging or the menu does.
+ * Viewing the file does not call the API.
  * PHP 5.6.
  *
- * php bin/roadmap.php --task T1 --token-file out/api-token.txt --out out/roadmap.html
+ * Address and token live in params.json:
+ *   { "address": "http://phabricator.example/", "token": "api-..." }
+ *
+ * php bin/roadmap.php --task T34 --out out/roadmap.html
  */
 
 $roadmap_lib = dirname(__FILE__).'/../lib/Roadmap.php';
@@ -15,17 +18,19 @@ if (!is_file($roadmap_lib)) {
 require_once $roadmap_lib;
 
 $opts = roadmap_cli_options($argv);
-$api = isset($opts['api']) ? $opts['api'] : 'http://127.0.0.1/';
-$base = isset($opts['base']) ? $opts['base'] : 'http://phabricator.localtest.me:8088';
-$token = isset($opts['token']) ? $opts['token'] : null;
-if (!$token && !empty($opts['token-file'])) {
-  $token = trim(file_get_contents($opts['token-file']));
-}
+$params_path = !empty($opts['params'])
+  ? $opts['params']
+  : dirname(__FILE__).'/../params.json';
+$params = roadmap_params($params_path);
+$base = rtrim($params['address'], '/');
+$api = $base.'/';
+$token = $params['token'];
 $task = isset($opts['task']) ? $opts['task'] : null;
 $out = isset($opts['out']) ? $opts['out'] : null;
 
-if (!$token || !$task || !$out) {
-  fwrite(STDERR, "Usage: php bin/roadmap.php --task T1 --token-file out/api-token.txt --out out/roadmap.html\n");
+if (!$task || !$out) {
+  fwrite(STDERR, "Usage: php bin/roadmap.php --task T34 --out out/roadmap.html\n");
+  fwrite(STDERR, "Address and token are read from params.json.\n");
   exit(1);
 }
 
@@ -46,6 +51,19 @@ if ($dir && $dir !== '.' && !is_dir($dir)) {
 }
 file_put_contents($out, $html);
 echo "Wrote {$out} for T{$id}\n";
+
+function roadmap_params($path) {
+  if (!is_file($path)) {
+    fwrite(STDERR, "Missing params file: {$path}\n");
+    exit(1);
+  }
+  $data = json_decode(file_get_contents($path), true);
+  if (!is_array($data) || empty($data['address']) || empty($data['token'])) {
+    fwrite(STDERR, "params file needs address and token.\n");
+    exit(1);
+  }
+  return $data;
+}
 
 function roadmap_aux_number($aux, $needle) {
   if (!is_array($aux)) {
@@ -219,10 +237,7 @@ final class RoadmapConduit {
       'rootId' => (int)$root_id,
       'api' => null,
       'csrf' => null,
-      'conduit' => array(
-        'endpoint' => rtrim($public_base, '/'),
-        'token' => $token,
-      ),
+      'conduit' => null,
       'releases' => array_values($releases),
       'tasks' => $records,
     );

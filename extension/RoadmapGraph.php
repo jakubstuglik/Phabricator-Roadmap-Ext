@@ -190,6 +190,16 @@ final class RoadmapGraph {
     return self::load($viewer, $root_id);
   }
 
+  public static function close(PhabricatorUser $viewer, $root_id, $task_id) {
+    $task = self::needTask($viewer, $task_id);
+    self::apply($viewer, $task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
+        ->setNewValue('resolved'),
+    ));
+    return self::load($viewer, $root_id);
+  }
+
   public static function place(
     PhabricatorUser $viewer,
     $root_id,

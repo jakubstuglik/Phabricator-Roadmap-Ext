@@ -31,6 +31,11 @@ final class RoadmapAPIController extends PhabricatorController {
             idx($payload, 'anchorId'),
             idx($payload, 'release'),
             idx($payload, 'fibonacci'));
+        } else if ($action === 'close') {
+          $graph = RoadmapGraph::close(
+            $viewer,
+            $id,
+            idx($payload, 'taskId'));
         } else if ($action === 'duplicate') {
           $graph = RoadmapGraph::duplicate(
             $viewer,

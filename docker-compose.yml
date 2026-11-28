@@ -54,6 +54,7 @@ services:
       - ./lib:/opt/roadmap-lib:ro
       - ./bin:/opt/roadmap-bin:ro
       - ./out:/opt/roadmap-out
+      - ./params.json:/opt/roadmap-params.json:ro
       - ./docker/phabricator:/opt/phabricator-seed:ro
     healthcheck:
       test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/') === false ? 1 : 0);"]

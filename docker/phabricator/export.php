@@ -12,17 +12,10 @@ $graph = RoadmapGraph::load($viewer, $id);
 if (!$graph) {
   throw new Exception('Roadmap task was not found.');
 }
-$token = '';
-if (is_file('/opt/roadmap-out/api-token.txt')) {
-  $token = trim(file_get_contents('/opt/roadmap-out/api-token.txt'));
-}
 $graph['mode'] = 'standalone';
 $graph['api'] = null;
 $graph['csrf'] = null;
-$graph['conduit'] = array(
-  'endpoint' => 'http://phabricator.localtest.me:8088',
-  'token' => $token,
-);
+$graph['conduit'] = null;
 file_put_contents(
   '/opt/roadmap-out/roadmap.html',
   roadmap_board_html(json_encode($graph), true));

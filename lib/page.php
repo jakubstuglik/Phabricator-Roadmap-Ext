@@ -7,8 +7,8 @@ function roadmap_board_html($json, $inline) {
     $style = '<style>'.file_get_contents($css_path).'</style>';
     $script = '<script>'.file_get_contents($js_path).'</script>';
   } else {
-    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=19">';
-    $script = '<script src="/roadmap/asset/app.js?v=19"></script>';
+    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=20">';
+    $script = '<script src="/roadmap/asset/app.js?v=20"></script>';
   }
   $json = str_replace('<', '\\u003c', $json);
 
