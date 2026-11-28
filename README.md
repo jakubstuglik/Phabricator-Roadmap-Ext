@@ -16,7 +16,7 @@ Folding the current release uses that same rail.
 
 ## Open board
 
-A card is indented only when its parent is in the same release. A parent in another release stays flush. The tile shows the chain instead of a line, for example T35 → T39 → **T41**. The current id is bold. Clicking an earlier id scrolls to that tile and flashes it. The left edge is the priority: wider means more severe.
+A card is indented only when its parent is in the same release. A parent in another release stays on the left of the chain. The id of this tile is framed, and direct subtasks in another release are listed after it. Clicking another id unfolds that release, scrolls to the tile, and flashes it. The left edge is the priority: wider means more severe.
 
 ![Board with releases unfolded](docs/screenshots/open.png)
 

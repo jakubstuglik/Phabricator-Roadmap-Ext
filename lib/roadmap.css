@@ -311,7 +311,15 @@ button, input { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .rm-crumb button:hover { text-decoration: underline; }
-.rm-crumb-here { color: #1e293b; font-weight: 750; }
+.rm-crumb-here {
+  color: #1e293b;
+  font-weight: 750;
+  border: 1px solid #64748b;
+  background: #fff;
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 18px;
+}
 .rm-crumb-sep { color: #94a3b8; }
 .rm-card.rm-flash { animation: rm-flash 0.7s ease 3; }
 @keyframes rm-flash {
