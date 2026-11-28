@@ -15,6 +15,9 @@ The board has to stay readable with many nested tasks, and a drag has to make an
 - A task that is itself a roadmap gets a blue rail and a filled "Roadmap" badge, not only small text.
 - Columns grow with nesting depth. The current release and the next release are wider than the others.
 - The frame scrolls horizontally. It does not clip the columns.
+- A card is indented only when its parent is in the same release. A parent in another release stays flush left. Folding a card hides only that same-release nest. A child in another release stays on its own column.
+- A dependency that crosses releases is a 2px line. Neighboring columns meet in the gutter between them. A longer line stays in the column padding and crosses the releases in between just below their cards, so the stroke is not hidden under unrelated tiles. The path starts on one tile's facing edge and ends on the other's. A child that sits in an earlier release than its parent is drawn in red. A release column appears only when some task on this board carries that tag.
+- The drag placeholder is the same height as the card being dragged. Hovering a tile shows that placeholder in the tile's subtask list. Hovering a column outside any tile shows it at the main level. A drop on the tile's own descendants is ignored.
 - Dropping a card on another card makes it a subtask of that card. A dashed placeholder shows the landing spot.
 - Dropping the placeholder on the main level of a column, outside any task's subtask nest, makes the roadmap task the parent, so the card is no longer nested under a work item. The column sets the release tag.
 - A card cannot be dropped onto itself or onto one of its own subtasks.

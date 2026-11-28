@@ -109,7 +109,7 @@ button, input { font: inherit; color: inherit; }
 .rm-col {
   width: 300px;
   flex: 0 0 300px;
-  padding: 12px 14px 18px;
+  padding: 12px 14px 88px;
   border-left: 1px dashed #d5d8de;
   min-height: 520px;
 }
@@ -184,10 +184,16 @@ button, input { font: inherit; color: inherit; }
   transition: max-height .34s ease;
   margin-left: 20px;
   padding-left: 14px;
-  border-left: 2px solid rgba(55, 65, 85, .35);
+  border-left: 2px solid rgba(36, 48, 68, .55);
 }
 .rm-nest.is-closed { max-height: 0; }
-.rm-nest-inner { overflow: hidden; min-height: 0; }
+.rm-nest-inner {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .rm-col-nest { margin-left: 0; padding-left: 0; border-left: 0; }
 
 .rm-cards { display: flex; flex-direction: column; gap: 12px; min-height: 72px; }
@@ -199,6 +205,7 @@ button, input { font: inherit; color: inherit; }
   border-radius: 8px;
   padding: 12px 14px;
   cursor: grab;
+  box-shadow: 0 1px 2px rgba(20, 28, 40, .08);
 }
 
 .rm-card.rm-closed { border-left-color: var(--done); }
@@ -209,7 +216,7 @@ button, input { font: inherit; color: inherit; }
 .rm-card.rm-roadmap {
   background: #e7eef8;
   border-color: #6d8eb4;
-  box-shadow: inset 4px 0 0 #2f5278;
+  box-shadow: inset 4px 0 0 #2f5278, 0 1px 2px rgba(20, 28, 40, .08);
 }
 .rm-card.rm-roadmap .rm-badge {
   background: #2f5278;
@@ -231,12 +238,14 @@ button, input { font: inherit; color: inherit; }
   font-weight: 700;
 }
 .rm-placeholder {
-  height: 14px;
-  margin: 4px 0;
+  flex: 0 0 auto;
+  margin: 0;
   border: 2px dashed #3d5a80;
-  border-radius: 6px;
-  background: rgba(61, 90, 128, .12);
+  border-radius: 8px;
+  background: rgba(61, 90, 128, .16);
+  box-sizing: border-box;
 }
+.rm-branch > .rm-placeholder { margin-top: 8px; }
 .rm-idlink { color: #1d4e89; text-decoration: none; font-weight: 650; }
 .rm-idlink:hover { text-decoration: underline; }
 .rm-card.rm-progress { border-left-color: var(--progress); }
