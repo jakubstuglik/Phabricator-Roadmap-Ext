@@ -190,6 +190,25 @@ final class RoadmapGraph {
     return self::load($viewer, $root_id);
   }
 
+  public static function place(
+    PhabricatorUser $viewer,
+    $root_id,
+    $task_id,
+    $parent_id,
+    $release) {
+
+    $task = self::needTask($viewer, $task_id);
+    $parent = self::needTask($viewer, $parent_id);
+    if ((int)$task_id === (int)$parent_id) {
+      throw new Exception(pht('A task cannot be its own parent.'));
+    }
+    if (self::reaches($task->getPHID(), $parent->getPHID())) {
+      throw new Exception(pht('That would put a task inside its own subtask.'));
+    }
+    self::setParentEdge($viewer, $task, $parent->getPHID());
+    return self::move($viewer, $root_id, $task_id, $release ? $release : null);
+  }
+
   public static function create(
     PhabricatorUser $viewer,
     $root_id,
@@ -305,6 +324,65 @@ final class RoadmapGraph {
         ->setNewValue($into->getPHID()),
     ));
     return self::load($viewer, $root_id);
+  }
+
+  private static function reaches($from_phid, $target_phid) {
+    $type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
+    $queue = array($from_phid);
+    $seen = array();
+    $guard = 0;
+    while ($queue && $guard < 40) {
+      $guard++;
+      $phid = array_shift($queue);
+      if (isset($seen[$phid])) {
+        continue;
+      }
+      $seen[$phid] = true;
+      $edges = id(new PhabricatorEdgeQuery())
+        ->withSourcePHIDs(array($phid))
+        ->withEdgeTypes(array($type));
+      $edges->execute();
+      $children = $edges->getDestinationPHIDs(array($phid), array($type));
+      foreach ($children as $child) {
+        if ($child === $target_phid) {
+          return true;
+        }
+        $queue[] = $child;
+      }
+    }
+    return false;
+  }
+
+  private static function setParentEdge(
+    PhabricatorUser $viewer,
+    ManiphestTask $task,
+    $parent_phid) {
+
+    $type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
+    $edges = id(new PhabricatorEdgeQuery())
+      ->withSourcePHIDs(array($task->getPHID()))
+      ->withEdgeTypes(array($type));
+    $edges->execute();
+    $current = $edges->getDestinationPHIDs(array($task->getPHID()), array($type));
+    if (count($current) === 1 && $current[0] === $parent_phid) {
+      return;
+    }
+    $remove = array();
+    foreach ($current as $phid) {
+      if ($phid !== $parent_phid) {
+        $remove[$phid] = $phid;
+      }
+    }
+    $value = array('+' => array($parent_phid => $parent_phid));
+    if ($remove) {
+      $value['-'] = $remove;
+    }
+    self::apply($viewer, $task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+        ->setMetadataValue('edge:type', $type)
+        ->setNewValue($value),
+    ));
   }
 
   private static function apply(PhabricatorUser $viewer, ManiphestTask $task, array $xactions) {

@@ -1,0 +1,26 @@
+# ADR 0001: The roadmap is Maniphest data
+
+## Status
+
+Accepted
+
+## Context
+
+The company install is stock Phabricator from 12 March 2021 (`e7d3bae2`), PHP 5.6, not Phorge. Releases are project tags named `2.xxx`. We need the same picture inside a task and as a standalone HTML file.
+
+## Decision
+
+There is no roadmap table.
+
+- A roadmap is a Maniphest task whose description contains the line `RoadmapPhabricatorRender`. Other remarkup on that task stays normal.
+- The graph is that task plus its subtasks. On this Phabricator a subtask is the "depends on" edge from parent to child.
+- A release is a project whose name matches `2.` followed by digits. A task's release is those tags. Several tags are allowed; the earliest one places the card.
+- The current release is the `2.xxx` tag on the roadmap task being viewed. Lower tags are past, the next higher tag is the next release, and later tags are future.
+- Task effort is the custom field whose key or name contains `fibonacci` (`roadmap.fibonacci`, label "Fibonacci days").
+- A release budget is the custom field whose key contains `capacity` on that project (`roadmap.capacity`).
+- Deadlines are the custom field whose key contains `deadline` or `due`.
+- `out/roadmap.html` is a generated snapshot. The Phabricator task is the source of truth.
+
+## Consequences
+
+Dragging a card writes a normal Maniphest parent edge and project tags. Anyone who can edit the task can change the board. A nested task that itself contains `RoadmapPhabricatorRender` is included in the parent board and can also be opened as its own roadmap.

@@ -9,7 +9,15 @@ final class RoadmapAPIController extends PhabricatorController {
       if ($request->isHTTPPost()) {
         $payload = phutil_json_decode((string)file_get_contents('php://input'));
         $action = idx($payload, 'action');
-        if ($action === 'move') {
+        if ($action === 'place') {
+          $release = idx($payload, 'release');
+          $graph = RoadmapGraph::place(
+            $viewer,
+            $id,
+            idx($payload, 'taskId'),
+            idx($payload, 'parentId'),
+            $release ? $release : null);
+        } else if ($action === 'move') {
           $graph = RoadmapGraph::move(
             $viewer,
             $id,
