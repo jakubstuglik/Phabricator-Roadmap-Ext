@@ -1,8 +1,8 @@
 :root {
   color-scheme: light;
-  --bg: #f4f5f7;
+  --bg: #f3f5f8;
   --card: #fff;
-  --line: #e6e8ec;
+  --line: #e5e7eb;
   --ink: #1f2430;
   --muted: #6b7280;
   --faint: #94a3b8;
@@ -102,25 +102,33 @@ button, input { font: inherit; color: inherit; }
   min-height: 520px;
   width: max-content;
   min-width: 100%;
-  border: 1px dashed #d5d8de;
+  border: 1px solid #e5e7eb;
   border-radius: 12px;
 }
 
 .rm-col {
-  width: 300px;
-  flex: 0 0 300px;
-  padding: 12px 14px 88px;
-  border-left: 1px dashed #d5d8de;
+  width: 280px;
+  flex: 0 0 280px;
+  padding: 12px 14px 24px;
+  border-left: 1px solid #e5e7eb;
   min-height: 520px;
+  transition: width .28s ease, flex-basis .28s ease;
 }
 .rm-col:first-child { border-left: 0; }
 
-.rm-col.rm-past { background: #d4cdc2; }
-.rm-col.rm-current { background: #c5d4ea; }
-.rm-col.rm-future { background: #c5ddcf; }
-.rm-col.rm-none { background: #d5d6dc; }
-.rm-col.rm-plain { background: #d5d6dc; }
+.rm-col.rm-past { background: #e3e8f0; }
+.rm-col.rm-current { background: #d4e4f8; }
+.rm-col.rm-future { background: #d5f0e4; }
+.rm-col.rm-none { background: #e8e6f4; }
+.rm-col.rm-plain { background: #e8e6f4; }
 .rm-col.rm-over { box-shadow: inset 0 -3px 0 #c47a7a; }
+.rm-col.is-folded {
+  min-width: 40px;
+  max-width: 40px;
+  padding: 8px 0 12px;
+  overflow: hidden;
+}
+.rm-past.is-folded { box-shadow: inset 3px 0 0 #94a3b8; }
 
 .rm-col-head {
   position: sticky;
@@ -128,11 +136,35 @@ button, input { font: inherit; color: inherit; }
   padding-bottom: 10px;
   z-index: 2;
 }
-.rm-past .rm-col-head { background: #d4cdc2; }
-.rm-current .rm-col-head { background: #c5d4ea; }
-.rm-future .rm-col-head { background: #c5ddcf; }
-.rm-none .rm-col-head { background: #d5d6dc; }
-.rm-plain .rm-col-head { background: #d5d6dc; }
+.rm-past .rm-col-head { background: #e3e8f0; }
+.rm-current .rm-col-head { background: #d4e4f8; }
+.rm-future .rm-col-head { background: #d5f0e4; }
+.rm-none .rm-col-head { background: #e8e6f4; }
+.rm-plain .rm-col-head { background: #e8e6f4; }
+.rm-col.is-folded .rm-col-head { padding-bottom: 0; }
+.rm-col.is-folded .rm-col-row {
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.rm-col.is-folded .rm-col-name {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 13px;
+  letter-spacing: .03em;
+  max-height: 160px;
+}
+.rm-col.is-folded .rm-kind,
+.rm-col.is-folded .rm-col-meta,
+.rm-col.is-folded .rm-meter,
+.rm-col.is-folded .rm-text,
+.rm-col.is-folded .rm-col-nest { display: none; }
+.rm-col.is-folded .rm-chev {
+  width: 24px;
+  height: 24px;
+  margin-left: 0;
+  font-size: 14px;
+}
 
 .rm-col-row {
   display: flex;
@@ -140,9 +172,7 @@ button, input { font: inherit; color: inherit; }
   gap: 8px;
 }
 .rm-col-name { font-size: 15px; font-weight: 650; }
-.rm-past .rm-col-name { color: #6b6560; }
-.rm-current .rm-col-name { color: #3d4a63; }
-.rm-future .rm-col-name { color: #3e5348; }
+.rm-col-name { color: #1e293b; }
 .rm-kind {
   font-size: 11px;
   letter-spacing: .06em;
@@ -201,22 +231,21 @@ button, input { font: inherit; color: inherit; }
 .rm-card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--open);
+  border-left: 4px solid #ea580c;
   border-radius: 8px;
   padding: 12px 14px;
   cursor: grab;
   box-shadow: 0 1px 2px rgba(20, 28, 40, .08);
 }
 
-.rm-card.rm-closed { border-left-color: var(--done); }
 .rm-card.rm-closed .rm-title {
   text-decoration: line-through;
   color: #9aa0a8;
 }
 .rm-card.rm-roadmap {
-  background: #e7eef8;
-  border-color: #6d8eb4;
-  box-shadow: inset 4px 0 0 #2f5278, 0 1px 2px rgba(20, 28, 40, .08);
+  background: #f4f7fb;
+  border-color: #d3dce8;
+  box-shadow: 0 1px 2px rgba(20, 28, 40, .08);
 }
 .rm-card.rm-roadmap .rm-badge {
   background: #2f5278;
@@ -224,15 +253,17 @@ button, input { font: inherit; color: inherit; }
   font-size: 11px;
   padding: 2px 7px;
 }
+.rm-open-dot { display: none; }
+.rm-past .rm-open-dot,
+.rm-col.is-folded .rm-open-dot { display: inline-flex; }
 .rm-open-dot {
-  display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: #b45309;
+  background: #dc2626;
   color: #fff;
   font-size: 11px;
   font-weight: 700;

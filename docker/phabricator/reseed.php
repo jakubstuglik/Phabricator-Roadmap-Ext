@@ -93,6 +93,29 @@ foreach (array(
   reseed_body($actor, $old, $clean);
 }
 
+$priority_by_title = array(
+  'Q Security' => 'high',
+  'Q Speed' => 'triage',
+  'Q Import' => 'normal',
+  'Q Billing' => 'wish',
+  'Q Auth tokens' => 'high',
+  'Q Session expiry' => 'unbreak',
+  'Q CSP headers' => 'high',
+  'Q Report-only' => 'low',
+  'Q List pagination' => 'normal',
+  'Q Schema' => 'low',
+  'Q Ship notes' => 'high',
+  'Q Status page' => 'low',
+  'Q Public API' => 'triage',
+  'Q Cutover' => 'unbreak',
+);
+foreach ($priority_by_title as $priority_title => $priority_value) {
+  $priority_task = id(new ManiphestTask())->loadOneWhere('title = %s', $priority_title);
+  if ($priority_task) {
+    reseed_priority($actor, $priority_task, $priority_value);
+  }
+}
+
 file_put_contents('/opt/roadmap-out/root-task.txt', 'T'.$root->getID()."\n");
 echo "Root T{$root->getID()} Quality program. Session expiry T{$expiry->getID()} stays open in 2.110.\n";
 
@@ -173,6 +196,32 @@ function reseed_task(
       ));
   }
   return id(new ManiphestTask())->loadOneWhere('id = %d', $task->getID());
+}
+
+function reseed_priority(PhabricatorUser $actor, ManiphestTask $task, $keyword) {
+  $scale = array(
+    'unbreak' => 100,
+    'triage' => 90,
+    'high' => 80,
+    'normal' => 50,
+    'low' => 25,
+    'wish' => 0,
+  );
+  $value = isset($scale[$keyword]) ? $scale[$keyword] : 50;
+  if ((int)$task->getPriority() === $value) {
+    return;
+  }
+  id(new ManiphestTransactionEditor())
+    ->setActor($actor)
+    ->setContentSource(PhabricatorContentSource::newForSource(
+      PhabricatorConsoleContentSource::SOURCECONST))
+    ->setContinueOnNoEffect(true)
+    ->setContinueOnMissingFields(true)
+    ->applyTransactions($task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskPriorityTransaction::TRANSACTIONTYPE)
+        ->setNewValue($keyword),
+    ));
 }
 
 function reseed_body(PhabricatorUser $actor, ManiphestTask $task, $body) {
