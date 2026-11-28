@@ -1,11 +1,22 @@
 <?php
 
-function roadmap_board_html($json, $inline) {
+function roadmap_js_source($include_edit) {
+  $js = file_get_contents(dirname(__FILE__).'/roadmap.js');
+  if ($include_edit) {
+    return $js;
+  }
+  return preg_replace(
+    '/^[ \t]*\/\/<edit>\r?\n.*?^[ \t]*\/\/<\/edit>\r?\n/ms',
+    '',
+    $js);
+}
+
+function roadmap_board_html($json, $inline, $editable = false) {
   $css_path = dirname(__FILE__).'/roadmap.css';
   $js_path = dirname(__FILE__).'/roadmap.js';
   if ($inline) {
     $style = '<style>'.file_get_contents($css_path).'</style>';
-    $script = '<script>'.file_get_contents($js_path).'</script>';
+    $script = '<script>'.roadmap_js_source($editable).'</script>';
   } else {
     $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=37">';
     $script = '<script src="/roadmap/asset/app.js?v=37"></script>';

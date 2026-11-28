@@ -19,7 +19,7 @@ There is no roadmap table.
 - Task effort is a Maniphest custom field. With no `days:` token, that is the field whose key or name contains `fibonacci` (`roadmap.fibonacci`, label "Fibonacci days"). `days:some.field` reads and writes that field instead. The token is taken from the task being viewed, the same way as the release pattern.
 - A release budget is the custom field whose key contains `capacity` on that project (`roadmap.capacity`).
 - Deadlines are the custom field whose key contains `deadline` or `due`.
-- `out/roadmap.html` is a generated snapshot. The Phabricator task is the source of truth.
+- `out/roadmap.html` is a generated snapshot. The Phabricator task is the source of truth. The generator omits edit code unless `--edit` is passed. With `--edit`, the file contains the Conduit token and saves through `maniphest.edit`. The board inside Phabricator keeps using the application API and does not put a token in the page.
 
 ## Consequences
 

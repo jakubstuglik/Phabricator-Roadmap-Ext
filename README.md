@@ -55,7 +55,7 @@ Unbreak Now is the widest pink rail, then Needs Triage (violet), High (red), Nor
 
 ## Static HTML
 
-Generating the file is the only step that talks to Phabricator. Opening the file does not drag, edit, or call the API.
+Generating the file is the only step that talks to Phabricator. By default the file is view-only: it does not drag, edit, or call the API, and the edit script is not in the file.
 
 1. Copy `params.example.json` to `params.json` in the repository root. `params.json` is not committed.
 
@@ -74,7 +74,13 @@ Generating the file is the only step that talks to Phabricator. Opening the file
 php bin/roadmap.php --task T34 --out out/roadmap.html
 ```
 
-The command reads `address` and `token` from `params.json`. Use `--params path/to/params.json` when the file lives somewhere else. The HTML file includes the board JavaScript. Open `out/roadmap.html` in a browser.
+Add `--edit` when that file should change tasks. Saves go to the Conduit method `maniphest.edit` at `address`, using `token`. The Phabricator page does not do this: its board calls Phabricator directly. The editable file contains the token, so do not publish it or commit it.
+
+```
+php bin/roadmap.php --task T34 --out out/roadmap-edit.html --edit
+```
+
+The command reads `address` and `token` from `params.json`. Use `--params path/to/params.json` when the file lives somewhere else. The HTML file includes the board JavaScript. Open `out/roadmap.html` in a browser. A view-only file has no Conduit token in it.
 
 On the local Docker demo, this writes the same kind of file without a token, using the tasks already in that Phabricator:
 

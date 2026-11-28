@@ -9,6 +9,10 @@
  *   { "address": "http://phabricator.example/", "token": "api-..." }
  *
  * php bin/roadmap.php --task T34 --out out/roadmap.html
+ * php bin/roadmap.php --task T34 --out out/roadmap.html --edit
+ *
+ * Without --edit the file is view-only and contains no edit script.
+ * With --edit the file calls the Conduit API and contains the token.
  */
 
 $roadmap_lib = dirname(__FILE__).'/../lib/Roadmap.php';
@@ -28,22 +32,25 @@ $token = $params['token'];
 $task = isset($opts['task']) ? $opts['task'] : null;
 $out = isset($opts['out']) ? $opts['out'] : null;
 
+$editable = !empty($opts['edit']);
+
 if (!$task || !$out) {
-  fwrite(STDERR, "Usage: php bin/roadmap.php --task T34 --out out/roadmap.html\n");
+  fwrite(STDERR, "Usage: php bin/roadmap.php --task T34 --out out/roadmap.html [--edit]\n");
   fwrite(STDERR, "Address and token are read from params.json.\n");
+  fwrite(STDERR, "Pass --edit to embed editing. That file contains the token.\n");
   exit(1);
 }
 
 $client = new RoadmapConduit($api, $token, $base);
 $id = (int)preg_replace('/\D/', '', $task);
 $client->loadTree($id);
-$model = $client->model($id, $base, $token);
+$model = $client->model($id, $base, $token, $editable);
 $page = dirname(__FILE__).'/../lib/page.php';
 if (!is_file($page)) {
   $page = '/opt/roadmap-lib/page.php';
 }
 require_once $page;
-$html = roadmap_board_html(json_encode($model), true);
+$html = roadmap_board_html(json_encode($model), true, $editable);
 
 $dir = dirname($out);
 if ($dir && $dir !== '.' && !is_dir($dir)) {
@@ -137,7 +144,7 @@ final class RoadmapConduit {
     return $this->nodeFor($root, array(), 0, 6);
   }
 
-  public function model($root_id, $public_base, $token) {
+  public function model($root_id, $public_base, $token, $editable = false) {
     $this->rememberLocked();
     $parents = array();
     foreach ($this->tasks as $task) {
@@ -252,7 +259,10 @@ final class RoadmapConduit {
 
       'api' => null,
       'csrf' => null,
-      'conduit' => null,
+      'conduit' => $editable ? array(
+        'endpoint' => rtrim($public_base, '/'),
+        'token' => $token,
+      ) : null,
       'releases' => array_values($releases),
       'tasks' => $records,
     );
