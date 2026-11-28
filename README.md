@@ -2,7 +2,7 @@
 
 A release board for stock Phabricator (2021 stable). Releases are project tags named `2.xxx`. A task whose description contains the exact line `RoadmapPhabricatorRender` embeds the board. The same renderer writes a standalone HTML file.
 
-The board in these shots is the local demo, T34 Quality program. Current release is the tag on that task, 2.120.
+The board in these shots is the local demo, T34 Quality program. The current release is the tag on that task, 2.120, and that column is green. Future releases are blue. Past releases are slate and start folded.
 
 ## Folded releases
 
@@ -16,7 +16,7 @@ Folding the current release uses that same rail.
 
 ## Open board
 
-A card is indented only when its parent is in the same release. A parent in another release stays flush, and a line joins the facing edges of the two tiles. The left edge is the priority: wider and hotter means more severe.
+A card is indented only when its parent is in the same release. A parent in another release stays flush. The tile shows the chain instead of a line, for example T35 → T39 → **T41**. The current id is bold. Clicking an earlier id scrolls to that tile and flashes it. The left edge is the priority: wider means more severe.
 
 ![Board with releases unfolded](docs/screenshots/open.png)
 
