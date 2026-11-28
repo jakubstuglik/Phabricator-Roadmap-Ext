@@ -15,7 +15,7 @@ There is no roadmap table.
 - A roadmap is a Maniphest task whose description contains the line `RoadmapPhabricatorRender`. Other remarkup on that task stays normal. An optional task id and an optional slash-delimited pattern follow on that same line: `RoadmapPhabricatorRender T123 /^Sprint-\d+$/`.
 - The graph is that task plus its subtasks. On this Phabricator a subtask is the "depends on" edge from parent to child.
 - A release is a project whose name matches that pattern. With no pattern, or with a pattern PHP rejects, the match is `2.` followed by digits (`/^2\.\d+$/`). The pattern is read from the task being viewed. A nested roadmap uses its own pattern only when that task is opened as the board. A task's release is those tags. Several tags are allowed; the earliest one places the card. Moving a task removes only tags of that pattern.
-- The current release is the matching tag on the roadmap task being viewed. Lower tags are past, the next higher tag is the next release, and later tags are future.
+- The current release is the matching tag on the roadmap task being viewed. Lower tags are past, the next higher tag is the next release, and later tags are future. The board header shows the pattern it read.
 - Task effort is the custom field whose key or name contains `fibonacci` (`roadmap.fibonacci`, label "Fibonacci days").
 - A release budget is the custom field whose key contains `capacity` on that project (`roadmap.capacity`).
 - Deadlines are the custom field whose key contains `deadline` or `due`.

@@ -7,8 +7,8 @@ function roadmap_board_html($json, $inline) {
     $style = '<style>'.file_get_contents($css_path).'</style>';
     $script = '<script>'.file_get_contents($js_path).'</script>';
   } else {
-    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=32">';
-    $script = '<script src="/roadmap/asset/app.js?v=32"></script>';
+    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=33">';
+    $script = '<script src="/roadmap/asset/app.js?v=33"></script>';
   }
   $json = str_replace('<', '\\u003c', $json);
 
@@ -19,6 +19,7 @@ function roadmap_board_html($json, $inline) {
     .'<div class="rm-app" id="rm-app">'
     .'<header class="rm-top"><div>'
     .'<div class="rm-kicker">Roadmap</div>'
+    .'<div class="rm-pattern" id="rm-pattern"></div>'
     .'<h1><a id="rm-title-link" href="#"><span id="rm-title">Roadmap</span></a></h1>'
     .'</div><div class="rm-tools">'
     .'<button type="button" id="rm-fold" class="rm-text" title="Show the first level only">First level</button>'

@@ -9,7 +9,9 @@ RoadmapPhabricatorRender /^Sprint-\d+$/
 RoadmapPhabricatorRender T123 /^Sprint-\d+$/
 ```
 
-The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place. The same renderer writes a standalone HTML file with the board JavaScript inlined.
+The pattern is read from the task being viewed and applied when the board is built, including Set release, Add task, and the release budget. The board header shows that pattern. A nested roadmap can use a different pattern when you open that task. A pattern PHP rejects is ignored, and that board keeps `/^2\.\d+$/`. Other project tags are left in place. The same renderer writes a standalone HTML file with the board JavaScript inlined.
+
+On the local demo, T34 uses `/^2\.\d+$/`, so the main board is unchanged. Q Security uses `/^2\.1[024]0$/`. Open T35 and 2.110 and 2.130 are not releases there. Q Speed uses `/^2\.1[157]0$/`, Q Import uses `/^2\.1[34]0$/`, and Q Billing uses `/^2\.1[2-7]0$/`.
 
 The shots below are the local demo, T34 Quality program. The current release is the tag on that task, 2.120, and that column is green. Future releases are blue. Past releases are slate and start folded.
 
