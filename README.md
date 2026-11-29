@@ -15,6 +15,7 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
   - **Task tile menu:** Set release (inline, no reload), Edit task (own window, reloads with folds intact), Set Fibonacci days (for that task), Add subtask (Phabricator's full native Create Task dialog with parent & release pre-filled), Close, Close as duplicate, Open.
   - **Release band menu:** Set Fibonacci days (for that release's capacity) and Add task (Phabricator's full native Create Task dialog with the roadmap root as parent & that release pre-filled).
 - **Permission-safe `LOCKED` tiles:** Tasks the viewer cannot see render as `T<id> LOCKED` without leaking titles, priorities, tags, or subtasks.
+- **Chrome / Chromium extension (zero server install):** Embed the exact same live interactive board directly inside any stock Phabricator task page via Conduit — supports multiple Phabricator URLs, multiple release patterns per URL, a per-task **Render roadmap** toggle, and Phabricator-styled in-board Create Task dialogs ([install steps](#chrome--chromium-extension-no-server-install-required)).
 - **Standalone HTML snapshots (view-only or `--edit`):** Export any roadmap to a single self-contained HTML file via Conduit — completely offline/token-free by default, or editable via Conduit with `--edit`.
 
 ---
@@ -146,6 +147,33 @@ docker exec phab-roadmap-phabricator-1 php /opt/phabricator-seed/export.php
 
 ---
 
+## Chrome / Chromium Extension (No Server Install Required)
+
+If you cannot install the PHP extension on your company Phabricator server, use the included **Manifest V3 Chrome/Chromium extension** in `chrome-extension/`. It embeds the exact same live interactive board directly inside any Phabricator task page using the Conduit API — with zero PHP or local server required:
+
+1. **Get the extension folder:**
+   - Download `phabricator-roadmap-chrome-vX.Y.Z.zip` from [GitHub Releases](https://github.com/jakubstuglik/Phabricator-Roadmap-Ext/releases) and extract it to a permanent folder on your machine (or clone this repo and use its `chrome-extension/` folder directly).
+2. **Load it in Chrome / Edge / Brave:**
+   - Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
+   - Enable **Developer mode** (top-right toggle).
+   - Click **Load unpacked** and select the extracted folder (the one containing `manifest.json`).
+   - *(Optional)* Pin **Phabricator Roadmap** to your browser toolbar from the puzzle-piece Extensions menu.
+3. **Configure your Phabricator URL(s) & Conduit token:**
+   - In Phabricator, open **Settings → Conduit API Tokens** and generate an API token (`api-...`).
+   - Click the **Phabricator Roadmap** toolbar icon → **Settings** (or **Details → Extension options** in `chrome://extensions`) and add one or more Phabricator profiles:
+     - **Profile Name** and **Base URL** (e.g. `https://phab.company.com`)
+     - **Conduit API Token** (stored locally in Chrome extension storage; click **Test connection** to verify `Connected as @youruser`)
+     - **Release Tag Patterns** (one per line, e.g. `2.#`, `Sprint-*`, `2.100,2.120,2.140` — the extension automatically picks whichever pattern matches each task tree)
+     - Optional **Custom Days Field** (auto-detected if blank)
+   - Click **Save Profile**.
+4. **Use on any Maniphest task (`/T123`):**
+   - Tasks containing `RoadmapPhabricatorRender` render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically).
+   - On any task **without** the trigger line, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline and remember that choice across reloads — without adding any trigger text to the task description.
+   - Use **Add task** / **Add subtask** (Phabricator-styled in-board dialog with live Conduit assignees, priority, release, Fibonacci days, and description), **Set Fibonacci days**, drag-and-drop, **Enlarge**, and **F11** browser fullscreen — every edit writes to Phabricator via Conduit and refreshes live on `F5`.
+5. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
+
+---
+
 ## Install on an Existing Phabricator
 
 The extension consists solely of the PHP files in `extension/` and the renderer assets in `lib/`. There are no database migrations and no application to enable — Phabricator automatically loads `.php` files under `phabricator/src/extensions/`.
@@ -219,10 +247,20 @@ docker compose up -d
 
 Open [http://phabricator.localtest.me:8088/T34](http://phabricator.localtest.me:8088/T34) (demo login is seeded by [docker/phabricator/seed.php](docker/phabricator/seed.php)).
 
-Run the full automated test suite (PHP 5.6 syntax lint, JS full + view-only syntax check, PHP unit tests, live local Phabricator integration tests, and headless Playwright E2E tests):
+Run the full automated test suite (PHP 5.6 syntax lint, JS full + view-only syntax check, shared vendor sync check, PHP unit tests, JS unit tests, live local Phabricator integration tests, headless Playwright E2E tests, and headless MV3 Chrome extension E2E tests):
 
 ```powershell
 python tests/run.py
 ```
 
-Architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).
+Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
+
+```powershell
+python scripts/package.py --version 1.0.0
+```
+
+Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

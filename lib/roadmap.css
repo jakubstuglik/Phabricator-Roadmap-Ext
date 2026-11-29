@@ -619,7 +619,8 @@ button, input { font: inherit; color: inherit; }
   color: var(--muted);
 }
 .rm-modal-field input,
-.rm-modal-field select {
+.rm-modal-field select,
+.rm-modal-field textarea {
   width: 100%;
   font: inherit;
   color: var(--ink);
@@ -628,11 +629,69 @@ button, input { font: inherit; color: inherit; }
   border-radius: 8px;
   padding: 7px 10px;
   outline: none;
+  box-sizing: border-box;
+}
+.rm-modal-field textarea {
+  resize: vertical;
+  min-height: 68px;
 }
 .rm-modal-field input:focus,
-.rm-modal-field select:focus {
+.rm-modal-field select:focus,
+.rm-modal-field textarea:focus {
   border-color: var(--open);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, .18);
+}
+.rm-modal.rm-phab-dialog {
+  max-width: 560px;
+  padding: 0;
+  overflow: hidden;
+  border-color: #c7d0dc;
+}
+.rm-phab-dialog-head {
+  background: #f5f7fa;
+  border-bottom: 1px solid #d5dce6;
+  padding: 13px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2937;
+}
+.rm-phab-dialog-body {
+  padding: 16px 20px 6px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.rm-phab-row {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.rm-phab-row label {
+  text-align: right;
+  padding-top: 7px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+}
+.rm-phab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #eef2f7;
+  border: 1px solid #d5dce6;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.rm-phab-dialog-foot {
+  background: #f5f7fa;
+  border-top: 1px solid #d5dce6;
+  padding: 12px 20px;
+  margin-top: 0;
 }
 .rm-modal-error {
   margin: 0 0 10px;

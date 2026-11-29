@@ -1,10 +1,13 @@
 """
 Unified test runner for Phabricator-Roadmap-Ext:
   1. PHP 5.6 syntax lint on extension/, lib/, bin/, tests/
-  2. Node syntax check on lib/roadmap.js (full + view-only stripped)
-  3. PHP 5.6 unit tests (tests/php_unit.php)
-  4. Live Phabricator integration tests (tests/phab_integration.php)
-  5. Headless Playwright E2E tests (tests/e2e_board.py)
+  2. Node syntax check on lib/roadmap.js (full + view-only stripped) & chrome-extension/*.js
+  3. Shared vendor sync check (scripts/package.py --check)
+  4. PHP 5.6 unit tests (tests/php_unit.php)
+  5. Chrome extension JS unit tests (tests/js_unit.js)
+  6. Live Phabricator integration tests (tests/phab_integration.php)
+  7. Headless Playwright E2E tests (tests/e2e_board.py)
+  8. Headless MV3 Chrome extension E2E tests (tests/e2e_chrome_ext.py)
 """
 
 import re
@@ -73,6 +76,14 @@ def js_syntax_check():
                 print(f"  OK: {label}")
         finally:
             Path(tmp_name).unlink(missing_ok=True)
+    for ext_js in sorted((ROOT / "chrome-extension").glob("*.js")):
+        proc = subprocess.run(["node", "--check", str(ext_js)], capture_output=True)
+        if proc.returncode != 0:
+            print(f"  JS SYNTAX FAIL ({ext_js.relative_to(ROOT)}):")
+            print(proc.stderr.decode(errors="replace"))
+            ok = False
+        else:
+            print(f"  OK: {ext_js.relative_to(ROOT)}")
     return ok
 
 
@@ -83,12 +94,20 @@ def main():
     if not only or "lint" in only:
         results["php_lint"] = php_lint_all()
         results["js_lint"] = js_syntax_check()
+        results["vendor_sync"] = run_step(
+            "Shared Vendor Sync Check",
+            [sys.executable, str(ROOT / "scripts" / "package.py"), "--check"],
+        )
 
     if not only or "unit" in only:
         results["php_unit"] = run_step(
             "PHP Unit Tests",
             ["docker", "exec", "-i", CONTAINER, "php"],
             input_bytes=(ROOT / "tests" / "php_unit.php").read_bytes(),
+        )
+        results["js_unit"] = run_step(
+            "JS Unit Tests (Chrome Extension Conduit Graph)",
+            ["node", str(ROOT / "tests" / "js_unit.js")],
         )
 
     if not only or "integration" in only:
@@ -102,6 +121,12 @@ def main():
         results["e2e"] = run_step(
             "Headless Playwright E2E Tests",
             [sys.executable, str(ROOT / "tests" / "e2e_board.py")],
+        )
+
+    if not only or "chrome" in only or "e2e" in only:
+        results["e2e_chrome"] = run_step(
+            "Headless MV3 Chrome Extension E2E Tests",
+            [sys.executable, str(ROOT / "tests" / "e2e_chrome_ext.py")],
         )
 
     print("\n==================== FINAL SUMMARY ====================")

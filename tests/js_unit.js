@@ -1,0 +1,219 @@
+"use strict";
+
+var assert = require("assert");
+var cg = require("../chrome-extension/conduit_graph.js");
+
+var passed = 0;
+var failed = 0;
+
+function test(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(function () {
+      passed++;
+    })
+    .catch(function (err) {
+      failed++;
+      console.error("  FAIL:", name, "->", err && err.message ? err.message : err);
+    });
+}
+
+async function run() {
+  console.log("=== Chrome Extension JS Unit Tests ===");
+
+  await test("release glob wildcards (*, #, ?, comma-list)", function () {
+    assert.strictEqual(cg.isReleaseName("Sprint-12", "Sprint-*"), true);
+    assert.strictEqual(cg.isReleaseName("Sprint-", "Sprint-*"), false);
+    assert.strictEqual(cg.isReleaseName("2.120", "2.#"), true);
+    assert.strictEqual(cg.isReleaseName("2.abc", "2.#"), false);
+    assert.strictEqual(cg.isReleaseName("Q1-2026", "Q?-####"), true);
+    assert.strictEqual(cg.isReleaseName("2.120", "2.100,2.120,2.140"), true);
+    assert.strictEqual(cg.isReleaseName("2.130", "2.100,2.120,2.140"), false);
+    assert.strictEqual(cg.isReleaseName("2.120", "/^2\\.\\d+$/"), true);
+    assert.strictEqual(cg.isReleaseName("Other", "/^2\\.\\d+$/"), false);
+  });
+
+  await test("trigger line parsing matches PHP Roadmap.php", function () {
+    assert.deepStrictEqual(cg.parseTriggerLine("RoadmapPhabricatorRender"), {
+      task: 0, pattern: null, days: null
+    });
+    assert.deepStrictEqual(cg.parseTriggerLine("RoadmapPhabricatorRender T34 releases:2.# days:roadmap.fibonacci"), {
+      task: 34, pattern: "2.#", days: "roadmap.fibonacci"
+    });
+    assert.deepStrictEqual(cg.parseTriggerLine('RoadmapPhabricatorRender releases:"Release *"'), {
+      task: 0, pattern: "Release *", days: null
+    });
+    assert.deepStrictEqual(cg.parseTriggerLine("RoadmapPhabricatorRender /^2\\.\\d+$/"), {
+      task: 0, pattern: "/^2\\.\\d+$/", days: null
+    });
+    assert.strictEqual(cg.parseTriggerLine("Not a trigger RoadmapPhabricatorRender"), null);
+  });
+
+  await test("multi-pattern list parsing keeps comma-lists intact per line", function () {
+    var list = cg.parsePatternList("Sprint-*\n2.#\n2.100,2.120,2.140\n\n");
+    assert.deepStrictEqual(list, ["Sprint-*", "2.#", "2.100,2.120,2.140"]);
+  });
+
+  await test("pickReleasePattern picks root-matching pattern first, else most-matched in tree", function () {
+    var projects = {
+      "PHID-PROJ-1": "2.120",
+      "PHID-PROJ-2": "2.130",
+      "PHID-PROJ-3": "Sprint-4"
+    };
+    var tasksA = {
+      "PHID-TASK-1": { id: 1, projectPHIDs: ["PHID-PROJ-1"] },
+      "PHID-TASK-2": { id: 2, projectPHIDs: ["PHID-PROJ-2"] }
+    };
+    assert.strictEqual(
+      cg.pickReleasePattern(tasksA, projects, 1, ["Sprint-*", "2.#"], null),
+      "2.#"
+    );
+
+    var tasksB = {
+      "PHID-TASK-1": { id: 1, projectPHIDs: [] },
+      "PHID-TASK-2": { id: 2, projectPHIDs: ["PHID-PROJ-3"] },
+      "PHID-TASK-3": { id: 3, projectPHIDs: ["PHID-PROJ-3"] }
+    };
+    assert.strictEqual(
+      cg.pickReleasePattern(tasksB, projects, 1, ["2.#", "Sprint-*"], null),
+      "Sprint-*"
+    );
+
+    // Explicit override always wins
+    assert.strictEqual(
+      cg.pickReleasePattern(tasksA, projects, 1, ["Sprint-*", "2.#"], "Sprint-*"),
+      "Sprint-*"
+    );
+  });
+
+  await test("loadRoadmapGraph crawls BFS tree, resolves LOCKED tasks, and never exposes token", async function () {
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query" && params.ids) {
+        return {
+          "PHID-TASK-1": {
+            id: 1,
+            phid: "PHID-TASK-1",
+            title: "Root Epic",
+            status: "open",
+            statusName: "Open",
+            isClosed: false,
+            priority: "High",
+            ownerPHID: "PHID-USER-1",
+            projectPHIDs: ["PHID-PROJ-2120"],
+            dependsOnTaskPHIDs: ["PHID-TASK-2", "PHID-TASK-LOCKED"],
+            auxiliary: { "std:maniphest:roadmap.fibonacci": 5 },
+            description: "Plain description without trigger"
+          }
+        };
+      }
+      if (method === "maniphest.query" && params.phids) {
+        return {
+          "PHID-TASK-2": {
+            id: 2,
+            phid: "PHID-TASK-2",
+            title: "Child Task",
+            status: "open",
+            statusName: "Open",
+            isClosed: false,
+            priority: "Normal",
+            ownerPHID: null,
+            projectPHIDs: ["PHID-PROJ-2130"],
+            dependsOnTaskPHIDs: [],
+            auxiliary: { "std:maniphest:roadmap.fibonacci": 3 },
+            description: ""
+          }
+        };
+      }
+      if (method === "phid.query") {
+        return {
+          "PHID-TASK-LOCKED": {
+            phid: "PHID-TASK-LOCKED",
+            name: "T99",
+            uri: "https://phab.example/T99"
+          }
+        };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-2120": { phid: "PHID-PROJ-2120", name: "2.120" },
+            "PHID-PROJ-2130": { phid: "PHID-PROJ-2130", name: "2.130" }
+          }
+        };
+      }
+      if (method === "user.query") {
+        return [{ phid: "PHID-USER-1", userName: "alice" }];
+      }
+      if (method === "project.search") {
+        return {
+          data: [
+            { phid: "PHID-PROJ-2120", fields: { name: "2.120", "custom.roadmap.capacity": 21 } },
+            { phid: "PHID-PROJ-2130", fields: { name: "2.130", "custom.roadmap.capacity": 13 } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      return {};
+    };
+
+    var graph = await cg.loadRoadmapGraph(mockCall, 1, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*", "2.#"]
+    });
+
+    assert.strictEqual(graph.mode, "extension");
+    assert.strictEqual(graph.pattern, "2.#");
+    assert.strictEqual(graph.conduit.token, null);
+    assert.strictEqual(graph.tasks.length, 3);
+    var locked = graph.tasks.find(function (t) { return t.id === 99; });
+    assert.ok(locked && locked.locked && locked.title === "LOCKED");
+    var root = graph.tasks.find(function (t) { return t.id === 1; });
+    assert.strictEqual(root.owner, "alice");
+    assert.strictEqual(root.fibonacci, 5);
+    assert.strictEqual(root.priorityValue, 80);
+    assert.deepStrictEqual(root.releases, ["2.120"]);
+    assert.strictEqual(graph.releases.length, 2);
+    assert.strictEqual(graph.releases[0].capacity, 21);
+  });
+
+  await test("buildReleaseTransactions never removes and re-adds same release PHID", function () {
+    var releases = [
+      { name: "2.120", phid: "PHID-PROJ-2120" },
+      { name: "2.130", phid: "PHID-PROJ-2130" }
+    ];
+    var same = cg.buildReleaseTransactions({ releases: ["2.120"] }, "2.120", releases);
+    assert.deepStrictEqual(same, []);
+
+    var moved = cg.buildReleaseTransactions({ releases: ["2.120"] }, "2.130", releases);
+    assert.deepStrictEqual(moved, [
+      { type: "projects.remove", value: ["PHID-PROJ-2120"] },
+      { type: "projects.add", value: ["PHID-PROJ-2130"] }
+    ]);
+  });
+
+  await test("computePreservedParents preserves external parents outside current roadmap", async function () {
+    var mockCall = async function (method) {
+      if (method === "edge.search") {
+        return {
+          data: [
+            { destinationPHID: "PHID-TASK-EXTERNAL" },
+            { destinationPHID: "PHID-TASK-OLD-INTERNAL" }
+          ]
+        };
+      }
+      return {};
+    };
+    var kept = await cg.computePreservedParents(
+      mockCall,
+      "PHID-TASK-CHILD",
+      "PHID-TASK-NEW-PARENT",
+      { "PHID-TASK-OLD-INTERNAL": true, "PHID-TASK-NEW-PARENT": true, "PHID-TASK-CHILD": true }
+    );
+    assert.deepStrictEqual(kept, ["PHID-TASK-EXTERNAL", "PHID-TASK-NEW-PARENT"]);
+  });
+
+  console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
+  process.exit(failed ? 1 : 0);
+}
+
+run();

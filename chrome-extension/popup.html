@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Phabricator Roadmap</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 310px;
+      font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #1f2937;
+      background: #f8fafc;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      background: #1d4e89;
+      color: #fff;
+    }
+    .head h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .profile-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .18);
+      max-width: 130px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .body {
+      padding: 14px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .task-label {
+      font-weight: 650;
+      font-size: 14px;
+      color: #111827;
+    }
+    .muted {
+      color: #64748b;
+      font-size: 12px;
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 42px;
+      height: 24px;
+      flex: 0 0 auto;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #cbd5e1;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background .2s ease;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .2);
+      transition: transform .2s ease;
+    }
+    .switch input:checked + .slider {
+      background: #1d4e89;
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(18px);
+    }
+    .field {
+      margin-bottom: 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 4px;
+    }
+    .field select {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: #fff;
+      font: inherit;
+      color: #1f2937;
+    }
+    .notice {
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: #eef2f7;
+      border: 1px solid #d5dce6;
+      font-size: 12px;
+      color: #334155;
+      margin-bottom: 10px;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      padding: 10px 14px;
+      border-top: 1px solid #e2e8f0;
+      background: #fff;
+    }
+    button {
+      flex: 1 1 auto;
+      padding: 7px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: #fff;
+      color: #1f2937;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #f1f5f9; }
+    button.primary {
+      background: #1d4e89;
+      border-color: #1d4e89;
+      color: #fff;
+    }
+    button.primary:hover { background: #163d6b; }
+    button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <h1>Phabricator Roadmap</h1>
+    <span id="profile-pill" class="profile-pill">Checking&hellip;</span>
+  </div>
+  <div class="body">
+    <div id="state-unconfigured" class="notice" hidden>
+      No Phabricator profile matches this tab. Add your Phabricator URL and Conduit API token in Settings.
+    </div>
+    <div id="state-not-task" class="notice" hidden>
+      Open any Maniphest task page (<code>/T123</code>) to toggle roadmap rendering.
+    </div>
+    <div id="state-server" class="notice" hidden>
+      This task is already rendered by the Phabricator server extension. Chrome extension stepped aside automatically.
+    </div>
+    <div id="state-controls" hidden>
+      <div class="row">
+        <div>
+          <div id="task-heading" class="task-label">T0</div>
+          <div id="task-sub" class="muted">Render roadmap inline</div>
+        </div>
+        <label class="switch" title="Render roadmap on this task">
+          <input type="checkbox" id="toggle-render">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="field" id="pattern-wrap">
+        <label for="pattern-select">Release pattern for this task</label>
+        <select id="pattern-select">
+          <option value="">Auto (match task tree)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+  <div class="actions">
+    <button type="button" id="btn-refresh" hidden>Refresh</button>
+    <button type="button" id="btn-options" class="primary">Settings</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

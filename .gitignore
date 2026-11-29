@@ -4,6 +4,7 @@
 
 # Generated roadmap page and the local Conduit token.
 out/
+dist/
 
 # Local Phabricator address and Conduit token for the static renderer.
 params.json

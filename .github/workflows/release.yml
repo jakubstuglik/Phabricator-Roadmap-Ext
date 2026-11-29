@@ -1,0 +1,40 @@
+name: Build Release Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify shared assets and JS syntax/unit tests
+        run: |
+          python scripts/package.py --check
+          node --check lib/roadmap.js
+          node tests/js_unit.js
+
+      - name: Build release ZIP archives
+        run: python scripts/package.py --version "${GITHUB_REF_NAME}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/phabricator-roadmap-ext-*.zip
+            dist/phabricator-roadmap-chrome-*.zip

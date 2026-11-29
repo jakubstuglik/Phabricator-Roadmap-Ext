@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Phabricator Roadmap — Settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 20px 60px;
+      font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #1f2937;
+      background: #f1f5f9;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    header {
+      margin-bottom: 20px;
+    }
+    header h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      color: #0f172a;
+    }
+    header p {
+      margin: 0;
+      color: #475569;
+      font-size: 13px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #d5dce6;
+      border-radius: 12px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, .06);
+    }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      color: #0f172a;
+    }
+    .profile-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .profile-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      background: #f8fafc;
+    }
+    .profile-meta {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .profile-name {
+      font-weight: 650;
+      color: #0f172a;
+    }
+    .profile-url {
+      font-size: 12px;
+      color: #475569;
+      word-break: break-all;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .chip {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .profile-actions {
+      display: flex;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .field {
+      margin-bottom: 14px;
+    }
+    .field.full {
+      grid-column: 1 / -1;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 4px;
+    }
+    .field input[type="text"],
+    .field input[type="url"],
+    .field input[type="password"],
+    .field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font: inherit;
+      color: #0f172a;
+      background: #fff;
+    }
+    .field textarea {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      min-height: 76px;
+      resize: vertical;
+    }
+    .hint {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 4px;
+    }
+    .token-row {
+      display: flex;
+      gap: 8px;
+    }
+    .token-row input {
+      flex: 1 1 auto;
+    }
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 6px 0 14px;
+    }
+    .checks label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #334155;
+      cursor: pointer;
+    }
+    .btn-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 8px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+      color: #1f2937;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #f1f5f9; }
+    button.primary {
+      background: #1d4e89;
+      border-color: #1d4e89;
+      color: #fff;
+    }
+    button.primary:hover { background: #163d6b; }
+    button.danger {
+      color: #991b1b;
+      border-color: #fecaca;
+    }
+    button.danger:hover { background: #fef2f2; }
+    .status {
+      font-size: 12px;
+      font-weight: 600;
+      margin-left: 4px;
+    }
+    .status.ok { color: #166534; }
+    .status.err { color: #991b1b; }
+    .empty {
+      color: #64748b;
+      font-size: 13px;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Phabricator Roadmap — Extension Settings</h1>
+      <p>Configure one or more Phabricator instances with Conduit API tokens and release tag patterns. Tokens are stored locally in Chrome extension storage.</p>
+    </header>
+
+    <section class="card">
+      <h2>Configured Phabricator Instances</h2>
+      <div id="profile-list" class="profile-list"></div>
+    </section>
+
+    <section class="card">
+      <h2 id="form-heading">Add Phabricator Instance</h2>
+      <form id="profile-form">
+        <input type="hidden" id="edit-id" value="">
+        <div class="grid">
+          <div class="field">
+            <label for="f-name">Profile Name</label>
+            <input type="text" id="f-name" placeholder="e.g. Company Phabricator" required>
+          </div>
+          <div class="field">
+            <label for="f-url">Phabricator Base URL</label>
+            <input type="url" id="f-url" placeholder="https://phab.example.com" required>
+          </div>
+          <div class="field full">
+            <label for="f-token">Conduit API Token</label>
+            <div class="token-row">
+              <input type="password" id="f-token" placeholder="api-xxxxxxxxxxxxxxxxxxxxxxxxxxxx" required>
+              <button type="button" id="btn-show-token">Show</button>
+              <button type="button" id="btn-test">Test connection</button>
+            </div>
+            <div class="hint">Generate under Phabricator &rarr; Settings &rarr; Conduit API Tokens.</div>
+          </div>
+          <div class="field full">
+            <label for="f-patterns">Release Tag Patterns (one per line)</label>
+            <textarea id="f-patterns" placeholder="Sprint-*&#10;2.#&#10;2.100,2.120,2.140">Sprint-*</textarea>
+            <div class="hint">
+              Add multiple patterns per URL — the extension automatically picks whichever matches the task tree.
+              Wildcards: <code>*</code> (any chars), <code>#</code> (digits), <code>?</code> (1 char), comma-list on one line (<code>2.100,2.120</code>), or legacy <code>/regex/</code>.
+            </div>
+          </div>
+          <div class="field full">
+            <label for="f-days">Custom Days Field (optional)</label>
+            <input type="text" id="f-days" placeholder="Auto-detect (e.g. roadmap.fibonacci)">
+            <div class="hint">Leave blank to auto-detect any custom field containing "fibonacci".</div>
+          </div>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="f-auto" checked> Auto-render when task description contains <code>RoadmapPhabricatorRender</code></label>
+          <label><input type="checkbox" id="f-fold" checked> Hide stock Related Objects task graph &amp; fold non-comment timeline history</label>
+        </div>
+        <div class="btn-row">
+          <button type="submit" id="btn-save" class="primary">Save Profile</button>
+          <button type="button" id="btn-cancel-edit" hidden>Cancel Edit</button>
+          <span id="form-status" class="status"></span>
+        </div>
+      </form>
+    </section>
+  </div>
+  <script src="conduit_graph.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

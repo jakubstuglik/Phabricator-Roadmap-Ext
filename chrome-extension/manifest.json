@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Phabricator Roadmap",
+  "version": "1.0.0",
+  "description": "Embeds live interactive release roadmap boards directly inside Phabricator Maniphest tasks using the Conduit API — no server extension required.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Phabricator Roadmap",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "board.html",
+        "board.js",
+        "vendor/roadmap.css",
+        "vendor/roadmap.js"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ]
+}

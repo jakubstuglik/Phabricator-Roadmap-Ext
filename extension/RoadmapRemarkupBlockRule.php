@@ -81,7 +81,6 @@ final class RoadmapRemarkupBlockRule
       'src' => $src,
       'title' => pht('Roadmap'),
       'style' => 'display:block;width:100%;height:640px;border:0;border-radius:10px;background:#eef0f3;',
-      'allowfullscreen' => 'allowfullscreen',
       'allow' => 'fullscreen',
     );
     if (!$explicit_task) {

@@ -13,12 +13,28 @@ Guidelines for AI agents and contributors working in `Phabricator-Roadmap-Ext`.
   - `chore:` tooling, Docker, or maintenance
   - Optional scopes are encouraged when helpful, e.g. `feat(board):`, `fix(conduit):`, `test(e2e):`.
 - **Never commit or push** unless explicitly asked by the user.
-- **Never commit** `params.json` or anything under `out/` (they may contain Phabricator Conduit API tokens).
+- **Never commit** `params.json`, anything under `out/`, or anything under `dist/` (they may contain Phabricator Conduit API tokens or release build archives).
 
-## Documentation & ADRs
+## Documentation, Changelog & ADRs
 
 - Keep [README.md](README.md) up to date whenever user-facing behavior, trigger syntax, context menus, defaults, or install steps change.
-- Keep [docs/adr/](docs/adr/) up to date: update an existing ADR or add a new numbered ADR (`0003-...md`) whenever making architectural, data-model, or board-interaction decisions.
+- Keep [CHANGELOG.md](CHANGELOG.md) up to date under `[Unreleased]` for every user-facing feature or fix.
+- Keep [docs/adr/](docs/adr/) up to date: update an existing ADR or add a new numbered ADR (`0004-...md`) whenever making architectural, data-model, or board-interaction decisions.
+
+## Dual Runtime Parity (PHP Extension + Chrome Extension)
+
+This repository ships **two** first-class installation targets that must always stay in feature and behavior lockstep:
+1. **Phabricator server extension** (`extension/`, `lib/`, `bin/`) — drop-in PHP 5.6 extension for stock Phabricator.
+2. **Chrome / Chromium extension** (`chrome-extension/`) — Manifest V3 client-side extension talking directly to Phabricator's Conduit API with zero server-side installation.
+
+Rules for keeping them in sync:
+- **Single board UI:** `lib/roadmap.js` and `lib/roadmap.css` are the sole source of truth for the board UI. Never fork UI code inside `chrome-extension/vendor/`. Whenever `lib/roadmap.js` or `lib/roadmap.css` changes, run:
+  ```powershell
+  python scripts/package.py --sync
+  ```
+  `tests/run.py` automatically enforces `python scripts/package.py --check`.
+- **Graph & pattern parity:** Whenever trigger-line syntax, release-pattern matching, priority mapping, `LOCKED` handling, or external-parent preservation changes in `lib/Roadmap.php` / `extension/RoadmapGraph.php` / `bin/roadmap.php`, apply the matching change to `chrome-extension/conduit_graph.js` and keep `tests/php_unit.php` and `tests/js_unit.js` aligned.
+- **Keep `chrome-extension/manifest.json` version in sync** with release tags and [CHANGELOG.md](CHANGELOG.md).
 
 ## Target Platform & Architectural Constraints
 
@@ -48,7 +64,8 @@ Guidelines for AI agents and contributors working in `Phabricator-Roadmap-Ext`.
   ```powershell
   python tests/run.py
   ```
-  This checks PHP 5.6 syntax (`php -l`), JS syntax (full and view-only stripped), PHP unit tests (`tests/php_unit.php`), live local Phabricator integration tests (`tests/phab_integration.php`), and headless Playwright E2E tests (`tests/e2e_board.py`).
+  This checks PHP 5.6 syntax (`php -l`), JS syntax (full and view-only stripped), shared vendor sync (`scripts/package.py --check`), PHP unit tests (`tests/php_unit.php`), JS unit tests (`tests/js_unit.js`), live local Phabricator integration tests (`tests/phab_integration.php`), headless Playwright E2E tests (`tests/e2e_board.py`), and headless Manifest V3 Chrome extension E2E tests (`tests/e2e_chrome_ext.py`).
 - **Local demo instance only:** Run integration and E2E tests exclusively against the local Docker demo (`phab-roadmap-phabricator-1`, `http://phabricator.localtest.me:8088/`), never against an external or company Phabricator instance. Clean up any temporary test tasks created in the local DB.
-- **Zero desktop interference:** Run browser tests headless (`headless=True`). If a visible window is ever required on Windows, run it on a separate Windows Virtual Desktop (note: full-screen screenshot capture fails on a Windows Virtual Desktop, so capture a near-fullscreen region instead).
+- **Zero desktop interference:** Run browser tests headless (`headless=True`; for MV3 Chrome extension tests, use Playwright `channel="chromium", headless=True`). If a visible window is ever required on Windows, run it on a separate Windows Virtual Desktop (note: full-screen screenshot capture fails on a Windows Virtual Desktop, so capture a near-fullscreen region instead).
 - When frontend or CLI export code changes and manual HTML testing is needed, regenerate both `out/roadmap.html` (view-only) and `out/roadmap-edit.html` (`--edit`) against `T34`.
+- To build release packages locally (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`), run `python scripts/package.py --version X.Y.Z`.
