@@ -7,7 +7,7 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 ## Key Features
 
 - **Zero-schema Maniphest embed:** Add the single line `RoadmapPhabricatorRender` to any task description to render its interactive release board in place, hide the stock Related Objects task graph, and fold noisy non-comment history updates while leaving comments untouched.
-- **Release bands & capacity tracking:** Releases are ordinary Phabricator project tags (default `/^2\.\d+$/`, customizable per roadmap with any regex). Each band tracks open task count, assigned days vs. release capacity, and color-codes past (slate), current (green), and future (blue) releases.
+- **Release bands & capacity tracking:** Releases are ordinary Phabricator project tags (defaults to `Sprint-*`, configurable site-wide via `roadmap.release-pattern` or per board with simple wildcards like `releases:2.#` or `releases:2.100,2.120,2.140`). Each band tracks open task count, assigned days vs. release capacity, and color-codes past (slate), current (green), and future (blue) releases.
 - **Clean first-load defaults:** Fresh loads start in **First level** (same-release subtasks folded), past releases folded into 40px vertical rails, and **Open only** enabled across every release band.
 - **Nesting, chains & dependency arrows:** Same-release subtasks nest under their parent with a jump-to-parent `↑` button; cross-release ancestors and children show as clickable breadcrumb chains and smooth curved arrows drawn only between adjacent open bands.
 - **Drag-and-drop planning:** Drag cards across release bands or onto another card to reparent as a subtask. Dropping on the open column attaches to the roadmap root (or preserves a cross-release parent). External parent edges outside the current roadmap are preserved.
@@ -19,24 +19,31 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 
 ---
 
-## Trigger Syntax
+## Trigger Syntax & Release Patterns
 
 Put a line starting with `RoadmapPhabricatorRender` in a task's description (lines inside fenced code blocks ```` ``` ```` or `~~~` are ignored):
 
 ```
 RoadmapPhabricatorRender
 RoadmapPhabricatorRender T123
-RoadmapPhabricatorRender /^Sprint-\d+$/
-RoadmapPhabricatorRender T123 /^Sprint-\d+$/ days:roadmap.fibonacci
+RoadmapPhabricatorRender releases:2.#
+RoadmapPhabricatorRender releases:2.100,2.120,2.140
+RoadmapPhabricatorRender T123 releases:Sprint-* days:roadmap.fibonacci
 ```
 
-The task ID, slash-delimited release regex, and `days:` field key may appear in any order:
+The task ID, `releases:...` pattern, and `days:` field key may appear in any order:
 
 - **Task ID (`T123`):** Optional. Without it, the board renders the task being viewed.
-- **Release pattern (`/.../`):** Chooses which project tags count as releases (spaces inside `/.../` are supported). Without one, or if PHP rejects the regex, the board defaults to `/^2\.\d+$/`. Applied consistently across rendering, Set release, Add task/subtask, and release budgets. Other project tags are left untouched.
-- **Effort field (`days:<key>`):** Names the Maniphest custom field storing effort days (for example `days:roadmap.fibonacci`; keys stored as `std:maniphest:roadmap.fibonacci` match automatically). Without it, the board uses the field whose key or name contains `fibonacci`.
+- **Release pattern (`releases:<pattern>`):** Chooses which project tags count as releases using simple wildcards instead of regexes:
+  - `*` matches one or more characters (`Sprint-*` → `Sprint-1`, `Sprint-12`, `Sprint-2026-Q1`)
+  - `#` matches digits (`2.#` → `2.100`, `2.120`; ignores `2.notes`)
+  - `?` matches a single character (`Q?-2026` → `Q1-2026`)
+  - Comma-separated lists match explicit subsets (`releases:2.100,2.120,2.140` or `releases:Sprint-*,Release-*`)
+  - Quote patterns containing spaces (`releases:"Sprint #"`). Slash-delimited PCRE regexes (`/^2\.\d+$/`) remain supported as a power-user fallback.
+  - **Precedence:** explicit `releases:...` on the task → site-wide Phabricator config `roadmap.release-pattern` → built-in default **`Sprint-*`**. Set `roadmap.release-pattern` once in Phabricator config so tasks only need bare `RoadmapPhabricatorRender`. Other project tags are left untouched.
+- **Effort field (`days:<key>`):** Names the Maniphest custom field storing effort days (for example `days:roadmap.fibonacci`; keys stored as `std:maniphest:roadmap.fibonacci` match automatically). Precedence: explicit `days:...` on the task → site-wide config `roadmap.days-field` → auto-detected field whose key or name contains `fibonacci`.
 
-On the local demo, `T34` uses `/^2\.\d+$/`, while nested roadmaps define narrower patterns (`Q Security` uses `/^2\.1[024]0$/`, `Q Speed` uses `/^2\.1[157]0$/`, `Q Import` uses `/^2\.1[34]0$/`, and `Q Billing` uses `/^2\.1[2-7]0$/`).
+On the local demo, `roadmap.release-pattern` is configured to `2.#` (`T34` shows all `2.xxx` tags), while nested roadmaps select subsets such as `2.100,2.120,2.140`.
 
 ---
 
@@ -125,8 +132,10 @@ php bin/roadmap.php --task T34 --out out/roadmap.html
 php bin/roadmap.php --task T34 --out out/roadmap-edit.html --edit
 ```
 
-Optional CLI flags:
+Optional CLI flags and `params.json` keys:
 - `--params path/to/params.json` — read address and token from another file.
+- `--releases "2.#"` (or `"releasePattern": "2.#"` in `params.json`) — default release pattern when the root task's trigger line doesn't specify one (otherwise defaults to `Sprint-*`).
+- `--days roadmap.fibonacci` (or `"daysField": "roadmap.fibonacci"` in `params.json`) — default effort custom field key.
 - `--api http://internal-host/` — talk to an internal Conduit URL (e.g. inside Docker) while keeping `params.json`'s public `address` in all generated links and endpoints.
 
 On the local Docker demo, you can also export a view-only snapshot directly inside the container without a token:
@@ -152,6 +161,12 @@ Make sure the web server user can read the files, then reload Apache or PHP-FPM:
 
 ```bash
 sudo service apache2 reload
+```
+
+Configure your site-wide default release tag pattern (defaults to `Sprint-*`; also editable in the Phabricator web UI under **Config → Roadmap**):
+
+```bash
+./bin/config set roadmap.release-pattern "2.#"
 ```
 
 Fibonacci days, deadlines, and release capacity are ordinary Maniphest/Project custom fields (the board still works without them). Inspect your existing config first (`bin/config set` replaces the entire value):

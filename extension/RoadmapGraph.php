@@ -22,10 +22,14 @@ final class RoadmapGraph {
     self::triggerLib();
     $pattern = roadmap_release_pattern_ok($pattern_override)
       ? $pattern_override
-      : roadmap_release_pattern_from_text($root->getDescription());
+      : roadmap_release_pattern_from_text(
+          $root->getDescription(),
+          self::defaultReleasePattern());
     $days_field = roadmap_days_field_ok($days_override)
       ? $days_override
-      : roadmap_days_field_from_text($root->getDescription());
+      : roadmap_days_field_from_text(
+          $root->getDescription(),
+          self::defaultDaysField());
 
     // Frontier-batched BFS (1 edge query + 1 task query per depth level).
     $tasks = array($root->getPHID() => $root);
@@ -717,6 +721,32 @@ final class RoadmapGraph {
     return $names;
   }
 
+  public static function defaultReleasePattern() {
+    self::triggerLib();
+    try {
+      $configured = PhabricatorEnv::getEnvConfigIfExists('roadmap.release-pattern');
+      if (is_string($configured) && roadmap_release_pattern_ok($configured)) {
+        return trim($configured);
+      }
+    } catch (Exception $ex) {
+      // Fall back to built-in default if config option is unavailable.
+    }
+    return roadmap_default_release_pattern();
+  }
+
+  public static function defaultDaysField() {
+    self::triggerLib();
+    try {
+      $configured = PhabricatorEnv::getEnvConfigIfExists('roadmap.days-field');
+      if (is_string($configured) && roadmap_days_field_ok($configured)) {
+        return trim($configured);
+      }
+    } catch (Exception $ex) {
+      // Ignore unavailable config option.
+    }
+    return null;
+  }
+
   public static function releasePatternFor(
     PhabricatorUser $viewer,
     $task_id,
@@ -724,13 +754,14 @@ final class RoadmapGraph {
 
     self::triggerLib();
     if ($override !== null && roadmap_release_pattern_ok($override)) {
-      return $override;
+      return trim($override);
     }
+    $default = self::defaultReleasePattern();
     $task = ($task_id > 0) ? self::triggerTask($viewer, $task_id) : null;
     if (!$task || !function_exists('roadmap_release_pattern_from_text')) {
-      return roadmap_default_release_pattern();
+      return $default;
     }
-    return roadmap_release_pattern_from_text($task->getDescription());
+    return roadmap_release_pattern_from_text($task->getDescription(), $default);
   }
 
   public static function daysFieldFor(
@@ -742,11 +773,12 @@ final class RoadmapGraph {
     if ($override !== null && roadmap_days_field_ok($override)) {
       return $override;
     }
+    $default = self::defaultDaysField();
     $task = ($task_id > 0) ? self::triggerTask($viewer, $task_id) : null;
     if (!$task || !function_exists('roadmap_days_field_from_text')) {
-      return null;
+      return $default;
     }
-    return roadmap_days_field_from_text($task->getDescription());
+    return roadmap_days_field_from_text($task->getDescription(), $default);
   }
 
   public static function daysFieldLabel(
@@ -774,7 +806,7 @@ final class RoadmapGraph {
   public static function releaseProjects(PhabricatorUser $viewer, $pattern = null) {
     self::triggerLib();
     if (!roadmap_release_pattern_ok($pattern)) {
-      $pattern = roadmap_default_release_pattern();
+      $pattern = self::defaultReleasePattern();
     }
     $query = id(new PhabricatorProjectQuery())
       ->setViewer($viewer);
@@ -800,6 +832,9 @@ final class RoadmapGraph {
 
   private static function releasePHID(PhabricatorUser $viewer, $name, $pattern = null) {
     self::triggerLib();
+    if (!roadmap_release_pattern_ok($pattern)) {
+      $pattern = self::defaultReleasePattern();
+    }
     if (!roadmap_is_release_name($name, $pattern)) {
       return null;
     }

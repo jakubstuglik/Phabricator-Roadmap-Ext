@@ -1,0 +1,54 @@
+<?php
+
+final class RoadmapConfigOptions
+  extends PhabricatorApplicationConfigOptions {
+
+  public function getKey() {
+    return 'roadmap';
+  }
+
+  public function getName() {
+    return pht('Roadmap');
+  }
+
+  public function getDescription() {
+    return pht('Configure the Maniphest Roadmap board.');
+  }
+
+  public function getIcon() {
+    return 'fa-road';
+  }
+
+  public function getGroup() {
+    return 'apps';
+  }
+
+  public function getOptions() {
+    return array(
+      $this->newOption('roadmap.release-pattern', 'string', 'Sprint-*')
+        ->setLocked(false)
+        ->setSummary(pht('Default pattern matching project tags that represent releases.'))
+        ->setDescription(
+          pht(
+            "Default pattern used to identify release project tags when a roadmap ".
+            "task does not specify `releases:...` on its `RoadmapPhabricatorRender` line.\n\n".
+            "Supports simple wildcards (`*` = one or more characters, `#` = digits, ".
+            "`?` = single character), comma-separated lists (e.g. `2.100,2.120,2.140`), ".
+            "or a slash-delimited regex (e.g. `/^2\\.\\d+$/`)."))
+        ->addExample('Sprint-*', pht('Default: Sprint-1, Sprint-2, Sprint-2026-Q1'))
+        ->addExample('2.#', pht('Numeric 2.xxx releases: 2.100, 2.120, 2.130'))
+        ->addExample('2.100,2.120,2.140', pht('Explicit list of release tags')),
+      $this->newOption('roadmap.days-field', 'string', '')
+        ->setLocked(false)
+        ->setSummary(pht('Default Maniphest custom field key for effort days.'))
+        ->setDescription(
+          pht(
+            "Optional default Maniphest custom field key used for task effort days ".
+            "when a roadmap task does not specify `days:...` on its trigger line. ".
+            "Leave empty to auto-detect the custom field whose key or name contains ".
+            "`fibonacci`."))
+        ->addExample('roadmap.fibonacci', pht('Use the roadmap.fibonacci custom field')),
+    );
+  }
+
+}

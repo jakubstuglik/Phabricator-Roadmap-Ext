@@ -33,19 +33,19 @@ Quality program collects Security, Speed, Import, and Billing.
 The current release is the tag on this task: 2.120.
 Cards sit flush in a column unless their parent is in that same release.
 
-RoadmapPhabricatorRender /^2\.\d+$/
+RoadmapPhabricatorRender
 EOT
 );
 RoadmapGraph::move($actor, $root->getID(), $root->getID(), '2.120');
 
 $security = reseed_task($actor, $root, 'Q Security', null, $root->getID(), null, 'open');
-reseed_body($actor, $security, "Security roadmap. Only 2.100, 2.120, and 2.140 are releases here.\n\nRoadmapPhabricatorRender /^2\\.1[024]0$/\n");
+reseed_body($actor, $security, "Security roadmap. Only 2.100, 2.120, and 2.140 are releases here.\n\nRoadmapPhabricatorRender releases:2.100,2.120,2.140\n");
 $speed = reseed_task($actor, $root, 'Q Speed', null, $root->getID(), null, 'open');
-reseed_body($actor, $speed, "Speed roadmap.\n\nRoadmapPhabricatorRender /^2\\.1[157]0$/\n");
+reseed_body($actor, $speed, "Speed roadmap.\n\nRoadmapPhabricatorRender releases:2.110,2.150,2.170\n");
 $import = reseed_task($actor, $root, 'Q Import', null, $root->getID(), null, 'open');
-reseed_body($actor, $import, "Import roadmap.\n\nRoadmapPhabricatorRender /^2\\.1[34]0$/\n");
+reseed_body($actor, $import, "Import roadmap.\n\nRoadmapPhabricatorRender releases:2.130,2.140\n");
 $billing = reseed_task($actor, $root, 'Q Billing', null, $root->getID(), null, 'open');
-reseed_body($actor, $billing, "Billing roadmap.\n\nRoadmapPhabricatorRender /^2\\.1[2-7]0$/\n");
+reseed_body($actor, $billing, "Billing roadmap.\n\nRoadmapPhabricatorRender releases:2.120,2.130,2.140,2.150,2.160,2.170\n");
 
 $auth = reseed_task($actor, $root, 'Q Auth tokens', '2.100', $security->getID(), 3, 'resolved');
 reseed_task($actor, $root, 'Q Rotate keys', '2.100', $auth->getID(), 2, 'resolved');

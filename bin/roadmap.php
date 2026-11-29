@@ -33,9 +33,15 @@ $task = isset($opts['task']) ? $opts['task'] : null;
 $out = isset($opts['out']) ? $opts['out'] : null;
 
 $editable = !empty($opts['edit']);
+$default_pattern = !empty($opts['releases'])
+  ? (string)$opts['releases']
+  : (!empty($params['releasePattern']) ? (string)$params['releasePattern'] : null);
+$default_days = !empty($opts['days'])
+  ? (string)$opts['days']
+  : (!empty($params['daysField']) ? (string)$params['daysField'] : null);
 
 if (!$task || !$out) {
-  fwrite(STDERR, "Usage: php bin/roadmap.php --task T34 --out out/roadmap.html [--edit]\n");
+  fwrite(STDERR, "Usage: php bin/roadmap.php --task T34 --out out/roadmap.html [--edit] [--releases 'Sprint-*'] [--days field.key]\n");
   fwrite(STDERR, "Address and token are read from params.json.\n");
   fwrite(STDERR, "Pass --edit to embed editing. That file contains the token.\n");
   exit(1);
@@ -44,7 +50,7 @@ if (!$task || !$out) {
 $client = new RoadmapConduit($api, $token, $base);
 $id = (int)preg_replace('/\D/', '', $task);
 $client->loadTree($id);
-$model = $client->model($id, $base, $token, $editable);
+$model = $client->model($id, $base, $token, $editable, $default_pattern, $default_days);
 $page = dirname(__FILE__).'/../lib/page.php';
 if (!is_file($page)) {
   $page = '/opt/roadmap-lib/page.php';
@@ -209,7 +215,13 @@ final class RoadmapConduit {
     }
   }
 
-  public function model($root_id, $public_base, $token, $editable = false) {
+  public function model(
+    $root_id,
+    $public_base,
+    $token,
+    $editable = false,
+    $default_pattern = null,
+    $default_days = null) {
     $this->rememberLocked();
     $parents = array();
     $project_phids = array();
@@ -234,12 +246,14 @@ final class RoadmapConduit {
     $this->fetchProjects(array_values($project_phids));
     $this->fetchUsers(array_values($owner_phids));
 
-    $pattern = roadmap_default_release_pattern();
-    $days_field = null;
+    $pattern = roadmap_release_pattern_ok($default_pattern)
+      ? trim($default_pattern)
+      : roadmap_default_release_pattern();
+    $days_field = roadmap_days_field_ok($default_days) ? $default_days : null;
     foreach ($this->tasks as $task) {
       if ((int)$task['id'] === (int)$root_id && !empty($task['description'])) {
-        $pattern = roadmap_release_pattern_from_text($task['description']);
-        $days_field = roadmap_days_field_from_text($task['description']);
+        $pattern = roadmap_release_pattern_from_text($task['description'], $pattern);
+        $days_field = roadmap_days_field_from_text($task['description'], $days_field);
         break;
       }
     }

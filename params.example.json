@@ -1,4 +1,5 @@
 {
   "address": "http://phabricator.localtest.me:8088/",
-  "token": "api-token-from-phabricator"
+  "token": "api-token-from-phabricator",
+  "releasePattern": "Sprint-*"
 }

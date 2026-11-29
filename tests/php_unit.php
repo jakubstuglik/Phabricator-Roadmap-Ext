@@ -40,17 +40,34 @@ function t_eq($actual, $expected, $msg) {
 
 echo "=== PHP Unit Tests ===\n";
 
-// 1. Trigger line parsing
+// 1. Trigger line parsing & new Sprint-* default + globs + legacy regex
+t_eq(roadmap_default_release_pattern(), 'Sprint-*', 'built-in default release pattern is Sprint-*');
+
 $p = roadmap_parse_trigger_line('RoadmapPhabricatorRender');
 t_assert(is_array($p), 'bare trigger matches');
 t_eq($p['task'], 0, 'bare trigger task is 0');
-t_eq($p['pattern'], '/^2\\.\\d+$/', 'bare trigger uses default pattern');
+t_eq($p['pattern'], null, 'bare trigger leaves pattern null so site config applies');
 t_eq($p['days'], null, 'bare trigger days is null');
 
+$p = roadmap_parse_trigger_line('RoadmapPhabricatorRender releases:2.#');
+t_eq($p['pattern'], '2.#', 'parses releases: glob');
+
+$p = roadmap_parse_trigger_line('RoadmapPhabricatorRender T35 releases:2.100,2.120,2.140 days:roadmap.fibonacci');
+t_eq($p['task'], 35, 'glob trigger: task id');
+t_eq($p['pattern'], '2.100,2.120,2.140', 'glob trigger: comma list');
+t_eq($p['days'], 'roadmap.fibonacci', 'glob trigger: days field');
+
+$p = roadmap_parse_trigger_line('RoadmapPhabricatorRender releases:"Sprint #" T9');
+t_assert(is_array($p), 'quoted releases glob with space parses');
+if (is_array($p)) {
+  t_eq($p['task'], 9, 'quoted glob: task id');
+  t_eq($p['pattern'], 'Sprint #', 'quoted glob: pattern unquoted');
+}
+
 $p = roadmap_parse_trigger_line('RoadmapPhabricatorRender T123 /^Sprint-\\d+$/ days:roadmap.fibonacci');
-t_eq($p['task'], 123, 'parses task id');
-t_eq($p['pattern'], '/^Sprint-\\d+$/', 'parses custom pattern');
-t_eq($p['days'], 'roadmap.fibonacci', 'parses days field');
+t_eq($p['task'], 123, 'legacy regex: task id');
+t_eq($p['pattern'], '/^Sprint-\\d+$/', 'legacy regex: custom pattern');
+t_eq($p['days'], 'roadmap.fibonacci', 'legacy regex: days field');
 
 $p = roadmap_parse_trigger_line('RoadmapPhabricatorRender days:custom.pts /^R\\d+$/ T45');
 t_eq($p['task'], 45, 'any order: task id');
@@ -58,7 +75,7 @@ t_eq($p['pattern'], '/^R\\d+$/', 'any order: pattern');
 t_eq($p['days'], 'custom.pts', 'any order: days field');
 
 $p = roadmap_parse_trigger_line('RoadmapPhabricatorRender /[unclosed/');
-t_eq($p['pattern'], '/^2\\.\\d+$/', 'invalid regex falls back to default');
+t_eq($p['pattern'], null, 'invalid regex leaves pattern null so default applies');
 
 $p = roadmap_parse_trigger_line('RoadmapPhabricatorRender days:bad!field');
 t_eq($p['days'], null, 'invalid days field falls back to null');
@@ -74,19 +91,42 @@ if (is_array($p)) {
   t_eq($p['pattern'], '/^Sprint \\d+$/', 'regex with space: pattern');
 }
 
+// 1b. Precedence: trigger > site default > Sprint-*
+t_eq(roadmap_release_pattern_from_text("RoadmapPhabricatorRender\n"), 'Sprint-*', 'bare trigger falls back to Sprint-* without site default');
+t_eq(roadmap_release_pattern_from_text("RoadmapPhabricatorRender\n", '2.#'), '2.#', 'bare trigger inherits site default 2.#');
+t_eq(roadmap_release_pattern_from_text("RoadmapPhabricatorRender releases:Q#-2026\n", '2.#'), 'Q#-2026', 'explicit releases: overrides site default');
+
+// 1c. Glob & comma-list matching
+t_eq(roadmap_is_release_name('Sprint-12'), true, 'default Sprint-* matches Sprint-12');
+t_eq(roadmap_is_release_name('Sprint-2026-Q1'), true, 'default Sprint-* matches Sprint-2026-Q1');
+t_eq(roadmap_is_release_name('Sprint-'), false, 'default Sprint-* does not match bare Sprint-');
+t_eq(roadmap_is_release_name('2.120'), false, 'default Sprint-* does not match 2.120');
+t_eq(roadmap_is_release_name('2.120', '2.#'), true, '2.# matches 2.120');
+t_eq(roadmap_is_release_name('2.notes', '2.#'), false, '2.# rejects non-digits 2.notes');
+t_eq(roadmap_is_release_name('2.120', '2.100,2.120,2.140'), true, 'comma list matches 2.120');
+t_eq(roadmap_is_release_name('2.110', '2.100,2.120,2.140'), false, 'comma list rejects 2.110');
+t_eq(roadmap_is_release_name('Q2-2026', 'Q?-2026'), true, '? matches single char');
+t_eq(roadmap_is_release_name('Q10-2026', 'Q?-2026'), false, '? rejects two chars');
+t_eq(roadmap_is_release_name('Release-3', 'Sprint-*,Release-*'), true, 'comma list of globs matches second branch');
+
 // 2. Code fence ignoring in roadmap_has_trigger / pattern / days extraction
-$doc_with_fence = "How to embed:\n\n```\nRoadmapPhabricatorRender /^Fake-\\d+$/ days:fake.field\n```\n\nNormal text.";
+$doc_with_fence = "How to embed:\n\n```\nRoadmapPhabricatorRender releases:Fake-* days:fake.field\n```\n\nNormal text.";
 t_eq(roadmap_has_trigger($doc_with_fence), false, 'trigger inside fenced code block must be ignored');
-t_eq(roadmap_release_pattern_from_text($doc_with_fence), '/^2\\.\\d+$/', 'pattern inside fenced code block must be ignored');
+t_eq(roadmap_release_pattern_from_text($doc_with_fence), 'Sprint-*', 'pattern inside fenced code block must be ignored');
 t_eq(roadmap_days_field_from_text($doc_with_fence), null, 'days inside fenced code block must be ignored');
 
-$doc_fence_then_real = "```\nRoadmapPhabricatorRender /^Fake-\\d+$/\n```\n\nRoadmapPhabricatorRender /^Real-\\d+$/ days:real.days\n";
+$doc_fence_then_real = "```\nRoadmapPhabricatorRender releases:Fake-*\n```\n\nRoadmapPhabricatorRender releases:Real-# days:real.days\n";
 t_eq(roadmap_has_trigger($doc_fence_then_real), true, 'real trigger after fence matches');
-t_eq(roadmap_release_pattern_from_text($doc_fence_then_real), '/^Real-\\d+$/', 'real pattern after fence wins');
+t_eq(roadmap_release_pattern_from_text($doc_fence_then_real), 'Real-#', 'real pattern after fence wins');
 t_eq(roadmap_days_field_from_text($doc_fence_then_real), 'real.days', 'real days after fence wins');
 
-// 3. roadmap_release_prefix edge cases
-t_eq(roadmap_release_prefix('/^2\\.\\d+$/'), '2.', 'prefix for default 2.x');
+// 3. roadmap_release_prefix edge cases (globs + comma lists + legacy regex)
+t_eq(roadmap_release_prefix('Sprint-*'), 'Sprint-', 'glob prefix for Sprint-*');
+t_eq(roadmap_release_prefix('2.#'), '2.', 'glob prefix for 2.#');
+t_eq(roadmap_release_prefix('2.100,2.120,2.140'), '2.1', 'common prefix for comma list');
+t_eq(roadmap_release_prefix('Sprint-*,Release-*'), null, 'disjoint comma list returns null prefix');
+t_eq(roadmap_release_prefix('*2026'), null, 'leading wildcard glob returns null prefix');
+t_eq(roadmap_release_prefix('/^2\\.\\d+$/'), '2.', 'prefix for regex 2.x');
 t_eq(roadmap_release_prefix('/^Sprint-\\d+$/'), 'Sprint-', 'prefix for Sprint-');
 t_eq(roadmap_release_prefix('/^2\\.1(0|2)0$/'), '2.1', 'prefix stops at group');
 t_eq(roadmap_release_prefix('/2\\.\\d+/'), null, 'unanchored regex has no prefix');
