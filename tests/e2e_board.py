@@ -632,6 +632,148 @@ def run_standalone_tests(browser):
     page.locator(".rm-modal button", has_text="Cancel").click()
     page.evaluate("() => document.exitFullscreen && document.exitFullscreen()")
     page.wait_for_timeout(150)
+
+    # 3l. v2.0 Productivity features: health progress, search/filter auto-unfold, inline Fibonacci popover,
+    #     compact density, backward dependency detection (crimson dashed wire + badge + drag guardrail), and + Add task footer.
+    data_v2 = sample_fixture_data(editable=True)
+    # Create a backward dependency: T12 (2.130, open) is parent of T14 (2.120, open, unestimated!)
+    # Also push 2.130 over capacity (capacity 13; T12 has 2 -> bump T12 to 21 so +8d over!)
+    for t in data_v2["tasks"]:
+        if t["id"] == 12:
+            t["fibonacci"] = 21
+            t["subtaskIds"] = [14]
+    data_v2["tasks"].append({
+        "id": 14, "phid": "PHID-TASK-14", "monogram": "T14", "title": "Inverted Unestimated Child",
+        "status": "progress", "statusName": "In Progress", "closed": False, "owner": None,
+        "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+        "dueEpoch": None, "fibonacci": None, "hasRoadmap": False,
+        "releases": ["2.120"], "subtaskIds": [], "parentIds": [12],
+        "uri": "https://phab.example/T14", "isRoot": False, "locked": False,
+    })
+    # Also add an open spillover risk task inside folded past release 2.110
+    data_v2["tasks"].append({
+        "id": 15, "phid": "PHID-TASK-15", "monogram": "T15", "title": "Past Release Spillover",
+        "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
+        "priority": "High", "priorityValue": 80, "points": None, "due": None,
+        "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+        "releases": ["2.110"], "subtaskIds": [], "parentIds": [1],
+        "uri": "https://phab.example/T15", "isRoot": False, "locked": False,
+    })
+    page.reload()
+    page.set_content(build_fixture_html(data_v2, editable=True))
+    page.wait_for_timeout(200)
+    install_edit_hooks()
+
+    # Health bar, over-capacity (+8d over), unestimated pill, subtree rollup, In Progress pill, and backward dep alarm!
+    t_assert(
+        "done" in (page.locator("#rm-health").text_content() or "")
+        and page.locator("#rm-health .rm-risk-pill").count() == 1,
+        "Executive header shows roadmap progress and clickable risk pill",
+    )
+    t_assert(
+        "+8d over" in (page.locator('.rm-col[data-release="2.130"] .rm-over-tag').text_content() or ""),
+        "Over-capacity release band 2.130 shows +8d over warning",
+    )
+    t_assert(
+        page.locator('.rm-col[data-release="2.120"] .rm-meta-pill', has_text="1 unest.").count() == 1,
+        "Release band 2.120 shows clickable 1 unest. pill",
+    )
+    t_assert(
+        page.locator('.rm-card[data-id="12"] .rm-subprog').count() == 1,
+        "Parent card T12 shows subtree progress rollup",
+    )
+    t_assert(
+        page.locator('.rm-card[data-id="14"] .rm-status-progress').count() == 1,
+        "In-progress task T14 shows In Progress status pill",
+    )
+    t_assert(
+        page.locator('.rm-card[data-id="14"] .rm-back-badge').count() == 1
+        and page.locator('.rm-card[data-id="12"] .rm-back-badge').count() == 1
+        and page.locator('#rm-wires path[data-wrong="1"]').count() >= 1,
+        "Backward cross-release dependency shows crimson dashed wire and Back dep badges on both tasks",
+    )
+
+    # Search filter dims non-matches and Clear resets
+    page.locator("#rm-search").fill("Inverted")
+    page.wait_for_timeout(120)
+    t_assert(
+        page.locator('.rm-card[data-id="14"].is-match').count() == 1
+        and page.locator('.rm-card[data-id="12"].is-dim').count() == 1,
+        "Quick search highlights matching card and dims non-matching cards",
+    )
+    page.locator("#rm-filter-clear").click()
+    page.wait_for_timeout(120)
+    t_assert(page.locator(".rm-card.is-dim").count() == 0, "Clear filter removes dimming")
+
+    # Risks filter auto-unfolds folded past release 2.110 to reveal spillover risk T15, and Clear re-folds 2.110
+    t_assert(
+        page.locator('.rm-col[data-release="2.110"].is-folded').count() == 1,
+        "Past release 2.110 starts folded before Risks filter",
+    )
+    page.locator("#rm-chip-risks").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-col[data-release="2.110"].is-folded').count() == 0
+        and page.locator('.rm-col[data-release="2.110"] .rm-col-nest.is-closed').count() == 0
+        and page.locator('.rm-card[data-id="15"].is-match').count() == 1,
+        "Risks filter must auto-unfold folded past release 2.110 and highlight spillover risk T15",
+    )
+    page.locator("#rm-filter-clear").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-col[data-release="2.110"].is-folded').count() == 1,
+        "Clearing Risks filter must re-fold past release 2.110 automatically",
+    )
+
+    # Inline 2-click Fibonacci estimator on unestimated T14 (+d -> 8)
+    page.locator('.rm-card[data-id="14"] .rm-days-add').click()
+    page.wait_for_timeout(100)
+    page.locator('.rm-fib-pop button', has_text="8").click()
+    page.wait_for_timeout(200)
+    t_assert(
+        page.locator('.rm-card[data-id="14"] .rm-days').text_content() == "8d",
+        "Inline 2-click Fibonacci popover sets T14 to 8d",
+    )
+
+    # Real-time backward-dependency drag guardrail: dragging T12 (which has child T14 in 2.120) into 2.130 warns
+    guardrail = page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="12"]');
+        const col = document.querySelector('.rm-col[data-release="2.130"]');
+        const stack = col.querySelector('.rm-cards');
+        const sr = stack.getBoundingClientRect();
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 400, clientY: 200 }));
+        stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 20, clientY: sr.bottom - 10 }));
+        const phWarn = document.querySelector('.rm-placeholder').classList.contains('is-warn');
+        const hint = document.querySelector('.rm-drag-hint');
+        const hintWarn = hint ? hint.classList.contains('is-warn') : false;
+        const hintText = hint ? hint.textContent : '';
+        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        return { phWarn, hintWarn, hintText };
+    }"""
+    )
+    t_assert(
+        guardrail["phWarn"] and guardrail["hintWarn"] and "Later than subtask T14" in guardrail["hintText"],
+        f"Dragging task into a release creating a backward dependency must warn in placeholder and hint (got {guardrail})",
+    )
+
+    # Compact density mode & ? shortcut popover & + Add task footer button
+    page.locator("#rm-compact").click()
+    page.wait_for_timeout(100)
+    t_assert(page.locator("#rm-app.is-compact").count() == 1, "Compact button toggles compact card density")
+    page.locator("#rm-help").click()
+    page.wait_for_timeout(100)
+    t_assert(page.locator(".rm-help-pop").count() == 1, "? button opens keyboard shortcuts popover")
+    page.keyboard.press("Escape")
+    t_assert(page.locator(".rm-help-pop").count() == 0, "Escape closes shortcuts popover")
+    page.locator('.rm-col[data-release="2.130"] .rm-col-add').click()
+    page.wait_for_timeout(100)
+    opened_v2 = page.evaluate("() => window.__openedUrls")
+    t_assert(
+        len(opened_v2) >= 1 and "projects=PHID-PROJ-2130" in opened_v2[-1],
+        f"Column + Add task footer button opens create form for 2.130 (got {opened_v2})",
+    )
     ctx.close()
 
 
@@ -674,10 +816,10 @@ def run_live_tests(browser):
     t_assert(frame.locator(".rm-col.rm-current").count() >= 1, "Current release column rendered")
     t_assert(frame.locator(".rm-col.rm-past.is-folded").count() >= 1, "Past release columns start folded")
     t_assert(frame.locator("#rm-wires path").count() >= 1, "Cross-release SVG arrows rendered")
-    # Default fresh load: First level (T35 subtask nest closed) + Open only on all unfolded bands
+    # Default fresh load: First level (same-release subtask nests closed) + Open only on all unfolded bands
     t_assert(
-        frame.locator('.rm-nest[data-fold="task:35"].is-closed').count() == 1,
-        "Live board starts in First level (T35 same-release subtasks folded)",
+        frame.locator(".rm-col.rm-current .rm-nest.is-closed").count() >= 1,
+        "Live board starts in First level (same-release subtasks folded)",
     )
     t_assert(
         frame.locator('.rm-col.rm-current .rm-col-head button.rm-text').text_content() == "Show all",
@@ -739,15 +881,17 @@ def run_live_tests(browser):
     dlg.locator("a, button", has_text="Cancel").first.click()
     page.wait_for_timeout(300)
 
-    # Task tile Add subtask -> full Phabricator Create Task dialog with Parent = that tile (T35) & Tag = 2.120
-    frame.locator('.rm-card[data-id="35"]').click(button="right")
+    # Task tile Add subtask -> full Phabricator Create Task dialog with Parent = that tile & Tag = 2.120
+    cur_card = frame.locator(".rm-col.rm-current .rm-card").first
+    cur_card_id = cur_card.get_attribute("data-id")
+    cur_card.click(button="right")
     frame.locator("#rm-menu button", has_text="Add subtask").click()
     dlg_sub = page.locator(".aphront-dialog-view").first
     dlg_sub.wait_for(state="visible", timeout=5000)
     dlg_sub_text = dlg_sub.text_content() or ""
     t_assert(
-        "Create Task" in dlg_sub_text and "T35:" in dlg_sub_text and "Description" in dlg_sub_text and "2.120" in dlg_sub_text,
-        "Task tile Add subtask opens full Phabricator Create Task dialog with parent T35 and tag 2.120",
+        "Create Task" in dlg_sub_text and f"T{cur_card_id}:" in dlg_sub_text and "Description" in dlg_sub_text and "2.120" in dlg_sub_text,
+        f"Task tile Add subtask opens full Phabricator Create Task dialog with parent T{cur_card_id} and tag 2.120",
     )
     dlg_sub.locator("a, button", has_text="Cancel").first.click()
     page.wait_for_timeout(300)
@@ -761,13 +905,13 @@ def run_live_tests(browser):
     dlg2.locator("a, button", has_text="Cancel").first.click()
     page.wait_for_timeout(300)
 
-    # Task tile Set Fibonacci days -> T35 task days dialog (NOT Release capacity!)
-    frame.locator('.rm-card[data-id="35"]').click(button="right")
+    # Task tile Set Fibonacci days -> task days dialog (NOT Release capacity!)
+    cur_card.click(button="right")
     frame.locator("#rm-menu button", has_text="Set Fibonacci days").click()
     dlg3 = page.locator(".aphront-dialog-view").first
     dlg3.wait_for(state="visible", timeout=5000)
     dlg3_text = dlg3.text_content() or ""
-    t_assert("T35" in dlg3_text and "Release 2.120" not in dlg3_text, f"Task tile Set Fibonacci days opens T35 dialog, not Release dialog (got {dlg3_text[:80]!r})")
+    t_assert(f"T{cur_card_id}" in dlg3_text and "Release 2.120" not in dlg3_text, f"Task tile Set Fibonacci days opens T{cur_card_id} dialog, not Release dialog (got {dlg3_text[:80]!r})")
     dlg3.locator("a, button", has_text="Cancel").first.click()
     page.wait_for_timeout(300)
     t_assert(len(errors) == 0, f"Opening/cancelling Phabricator dialogs produces zero page errors (got {errors})")
@@ -927,6 +1071,54 @@ def run_live_tests(browser):
         not f11_exited["fs"] and f11_exited["dataFs"] == "0" and not f11_exited["hasSlot"],
         f"Clicking F11 again must exit fullscreen and restore embedded iframe cleanly (got {f11_exited})",
     )
+
+    # 6. Live Risks filter auto-unfolds folded past release 2.110 and re-folds when cleared
+    t_assert(
+        frame_back.locator('.rm-col[data-release="2.110"].is-folded').count() == 1,
+        "Live board starts with past release 2.110 folded",
+    )
+    frame_back.locator("#rm-chip-risks").click()
+    page.wait_for_timeout(200)
+    t_assert(
+        frame_back.locator('.rm-col[data-release="2.110"].is-folded').count() == 0
+        and frame_back.locator('.rm-col[data-release="2.110"] .rm-card.is-match').count() >= 1,
+        "Live Risks filter must auto-unfold past release 2.110 to reveal matching risk task",
+    )
+    frame_back.locator("#rm-filter-clear").click()
+    page.wait_for_timeout(200)
+    t_assert(
+        frame_back.locator('.rm-col[data-release="2.110"].is-folded').count() == 1,
+        "Clearing live Risks filter must re-fold past release 2.110",
+    )
+
+    # 7. Live 2-click inline Fibonacci estimator saves via POST /roadmap/api/<id>/ (action=taskDays) without error
+    days_card = frame_back.locator('.rm-col.rm-current .rm-card:has(.rm-days.is-editable)').first
+    days_card_id = days_card.get_attribute("data-id")
+    orig_days_txt = days_card.locator(".rm-days.is-editable").text_content().strip()
+    orig_days = re.sub(r"\D", "", orig_days_txt) or "3"
+    new_days = "5" if orig_days != "5" else "8"
+
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as resp_info:
+        days_card.locator(".rm-days.is-editable").click()
+        frame_back.locator(".rm-fib-pop button", has_text=re.compile(f"^{new_days}$")).click()
+    api_resp = resp_info.value
+    api_json = api_resp.json()
+    toast_txt = (frame_back.locator("#rm-toast").text_content() or "").strip()
+    page.wait_for_timeout(250)
+    updated_days_txt = frame_back.locator(f'.rm-card[data-id="{days_card_id}"] .rm-days.is-editable').text_content().strip()
+    t_assert(
+        api_resp.status == 200 and api_json.get("ok") is True and "Unknown action" not in toast_txt and updated_days_txt == f"{new_days}d",
+        f"Live 2-click inline Fibonacci estimator must save via taskDays API (status={api_resp.status}, ok={api_json.get('ok')}, toast={toast_txt!r}, card={updated_days_txt!r})",
+    )
+    # Restore original estimate cleanly
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as restore_info:
+        frame_back.locator(f'.rm-card[data-id="{days_card_id}"] .rm-days.is-editable').click()
+        frame_back.locator(".rm-fib-pop button", has_text=re.compile(f"^{orig_days}$")).click()
+    t_assert(
+        restore_info.value.status == 200 and restore_info.value.json().get("ok") is True,
+        "Live 2-click inline Fibonacci estimator restores original value cleanly",
+    )
+
     page.screenshot(path=str(SHOTS_DIR / "live-board.png"))
     ctx.close()
 

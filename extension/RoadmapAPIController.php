@@ -60,6 +60,31 @@ final class RoadmapAPIController extends PhabricatorController {
             idx($payload, 'taskId'),
             $pattern,
             $days);
+        } else if ($action === 'taskDays') {
+          $task_id = (int)idx($payload, 'taskId');
+          $raw_days = idx($payload, 'days');
+          $days_val = null;
+          if ($raw_days !== null && $raw_days !== '') {
+            $days_val = (int)$raw_days;
+            if ($days_val < 1) {
+              throw new Exception(pht('Choose a positive number of days or None.'));
+            }
+          }
+          $days_field = RoadmapGraph::daysFieldFor($viewer, $id, $days);
+          RoadmapGraph::setFibonacci($viewer, $task_id, $days_val, $days_field);
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
+        } else if ($action === 'capacity') {
+          $release = idx($payload, 'release');
+          $cap_days = (int)idx($payload, 'days');
+          if ($cap_days < 1) {
+            throw new Exception(pht('Choose a positive number of days.'));
+          }
+          RoadmapGraph::setReleaseCapacity(
+            $viewer,
+            $release,
+            $cap_days,
+            RoadmapGraph::releasePatternFor($viewer, $id, $pattern));
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
         } else {
           $graph = null;
         }

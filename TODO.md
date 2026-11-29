@@ -6,8 +6,8 @@ Ideas, enhancements, and follow-up improvements tracked for future releases (bot
 
 - [ ] **Broaden roadmap root sources (Project Backlog / Workboard columns):**
   Support rendering a roadmap not only from a single Maniphest task's subtask tree, but also for all tasks inside a Phabricator project backlog or a specific workboard column (e.g. a column's tasks + their subtasks organized across release bands).
-- [ ] **Backward cross-release dependency emphasis & drag guardrails:**
-  Detect dependency edges that run backwards across release order (when a dependency arrow points from a later release back to an earlier release) and visually emphasize them (e.g. red/dashed warning stroke + badge) so scheduling inversions are immediately obvious. Consider also preventing or warning during drag-and-drop when a move would introduce a backward release dependency.
+- [x] **Backward cross-release dependency emphasis & drag guardrails:**
+  Detect dependency edges that run backwards across release order (crimson dashed arc wire + `⚠ Back dep` badge + header Risk filter) and warn in real time during drag-and-drop (amber/red placeholder & cursor hint) when a drop would introduce a backward release dependency. *(Optional future toggle: strict hard-block mode.)*
 
 ## Fixes & Polish
 

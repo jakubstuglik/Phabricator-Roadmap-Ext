@@ -27,10 +27,23 @@
   var pendingFlash = 0;
   var placeholder = null;
   var tempRevealedNests = [];
+  var filterState = {
+    query: "",
+    owner: "",
+    unestimated: false,
+    hot: false,
+    risks: false
+  };
+  var activeFilterMatches = null;
+  var filterOpenAncestors = {};
+  var filterOpenColumns = {};
+  var compactMode = false;
+  var helpPop = null;
   //<edit>
   var dragCancelled = false;
   var dragHint = null;
   var suppressContextUntil = 0;
+  var fibPop = null;
   //</edit>
 
   rebuildIndex();
@@ -78,8 +91,17 @@
     window.setTimeout(render, 360);
   });
   seedFolds();
+  initV2Controls();
   var editFocus = applyEditFocus();
   document.addEventListener("click", function (event) {
+    if (helpPop && !helpPop.contains(event.target) && event.target.id !== "rm-help") {
+      closeHelpPop();
+    }
+    //<edit>
+    if (fibPop && !fibPop.contains(event.target)) {
+      closeFibPop();
+    }
+    //</edit>
     if (menu.hidden || menu.contains(event.target)) {
       return;
     }
@@ -88,7 +110,23 @@
     event.preventDefault();
   }, true);
   document.addEventListener("keydown", function (event) {
+    var tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
+    var typing = tag === "input" || tag === "textarea" || tag === "select";
     if (event.key === "Escape" || event.keyCode === 27) {
+      closeHelpPop();
+      //<edit>
+      closeFibPop();
+      //</edit>
+      if (typing && event.target.className && event.target.className.indexOf("rm-search") !== -1) {
+        if (filterState.query) {
+          filterState.query = "";
+          event.target.value = "";
+          render();
+          return;
+        }
+        event.target.blur();
+        return;
+      }
       menu.hidden = true;
       panel.hidden = true;
       var modal = document.querySelector(".rm-modal-backdrop");
@@ -97,6 +135,35 @@
         return;
       }
       shrink();
+      return;
+    }
+    if (typing || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key === "/") {
+      var searchInput = document.querySelector(".rm-search");
+      if (searchInput) {
+        event.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      }
+    } else if (event.key === "f" || event.key === "F") {
+      var foldBtn = document.getElementById("rm-fold");
+      if (foldBtn) {
+        foldBtn.click();
+      }
+    } else if (event.key === "u" || event.key === "U") {
+      var unfoldBtn = document.getElementById("rm-unfold");
+      if (unfoldBtn) {
+        unfoldBtn.click();
+      }
+    } else if (event.key === "c" || event.key === "C") {
+      toggleCompactMode();
+    } else if (event.key === "?") {
+      var hBtn = document.getElementById("rm-help");
+      if (hBtn) {
+        toggleHelpPop(hBtn);
+      }
     }
   });
   window.addEventListener("resize", drawLines);
@@ -512,6 +579,577 @@
     return DATA.mode === "standalone" && !(DATA.conduit && DATA.conduit.token);
   }
 
+  function compactStorageKey() {
+    return "roadmap-compact:" + DATA.rootId;
+  }
+
+  function applyCompactClass() {
+    if (!app) {
+      return;
+    }
+    if (compactMode) {
+      if (app.className.indexOf("is-compact") === -1) {
+        app.className += " is-compact";
+      }
+    } else {
+      app.className = app.className.replace(/\bis-compact\b/g, "").replace(/\s+/g, " ").trim();
+    }
+    var btn = document.getElementById("rm-compact");
+    if (btn) {
+      btn.className = compactMode ? "rm-text on" : "rm-text";
+    }
+  }
+
+  function toggleCompactMode() {
+    compactMode = !compactMode;
+    try {
+      sessionStorage.setItem(compactStorageKey(), compactMode ? "1" : "0");
+    } catch (error) {
+      // Ignore storage error.
+    }
+    applyCompactClass();
+    window.setTimeout(drawLines, 40);
+  }
+
+  function closeHelpPop() {
+    if (helpPop && helpPop.parentNode) {
+      helpPop.parentNode.removeChild(helpPop);
+    }
+    helpPop = null;
+  }
+
+  function toggleHelpPop(anchor) {
+    if (helpPop) {
+      closeHelpPop();
+      return;
+    }
+    var pop = document.createElement("div");
+    pop.className = "rm-help-pop";
+    var h = document.createElement("h3");
+    h.textContent = "Keyboard & Drag Shortcuts";
+    pop.appendChild(h);
+    var rows = [
+      ["Focus search", "/"],
+      ["First level", "F"],
+      ["Unfold all", "U"],
+      ["Compact density", "C"],
+      ["Cancel drag", "Right-click / Ctrl / Esc"],
+      ["Close / clear", "Esc"]
+    ];
+    for (var i = 0; i < rows.length; i++) {
+      var r = document.createElement("div");
+      r.className = "rm-help-row";
+      var lbl = document.createElement("span");
+      lbl.textContent = rows[i][0];
+      var key = document.createElement("kbd");
+      key.textContent = rows[i][1];
+      r.appendChild(lbl);
+      r.appendChild(key);
+      pop.appendChild(r);
+    }
+    (app || document.body).appendChild(pop);
+    var rect = anchor.getBoundingClientRect();
+    var left = Math.max(12, Math.min(window.innerWidth - 262, rect.right - 250));
+    var top = Math.min(window.innerHeight - 200, rect.bottom + 8);
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+    helpPop = pop;
+  }
+
+  function initV2Controls() {
+    try {
+      compactMode = sessionStorage.getItem(compactStorageKey()) === "1";
+    } catch (error) {
+      compactMode = false;
+    }
+    var tools = document.querySelector(".rm-tools");
+    if (tools && !document.getElementById("rm-compact")) {
+      var cBtn = document.createElement("button");
+      cBtn.type = "button";
+      cBtn.id = "rm-compact";
+      cBtn.className = "rm-text";
+      cBtn.textContent = "Compact";
+      cBtn.title = "Toggle compact card density (C)";
+      cBtn.addEventListener("click", toggleCompactMode);
+
+      var hBtn = document.createElement("button");
+      hBtn.type = "button";
+      hBtn.id = "rm-help";
+      hBtn.className = "rm-text";
+      hBtn.textContent = "?";
+      hBtn.title = "Keyboard & drag shortcuts (?)";
+      hBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        toggleHelpPop(hBtn);
+      });
+
+      var ref = document.getElementById("rm-enlarge");
+      if (ref && ref.parentNode === tools) {
+        tools.insertBefore(cBtn, ref);
+        tools.insertBefore(hBtn, ref);
+      } else {
+        tools.appendChild(cBtn);
+        tools.appendChild(hBtn);
+      }
+    }
+    applyCompactClass();
+
+    var header = document.querySelector(".rm-top");
+    var scrollEl = document.querySelector(".rm-scroll");
+    if (header && scrollEl && !document.getElementById("rm-filterbar")) {
+      var bar = document.createElement("div");
+      bar.className = "rm-filterbar";
+      bar.id = "rm-filterbar";
+
+      var search = document.createElement("input");
+      search.type = "search";
+      search.className = "rm-search";
+      search.id = "rm-search";
+      search.placeholder = "Filter by ID, title, owner\u2026  ( / )";
+      search.addEventListener("input", function () {
+        filterState.query = search.value || "";
+        render();
+      });
+      bar.appendChild(search);
+
+      var ownerSel = document.createElement("select");
+      ownerSel.className = "rm-owner-filter";
+      ownerSel.id = "rm-owner-filter";
+      ownerSel.title = "Filter by assigned owner";
+      ownerSel.addEventListener("change", function () {
+        filterState.owner = ownerSel.value || "";
+        render();
+      });
+      bar.appendChild(ownerSel);
+
+      function makeChip(id, key, label) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.id = id;
+        b.className = "rm-fchip";
+        b.textContent = label;
+        b.addEventListener("click", function () {
+          filterState[key] = !filterState[key];
+          render();
+        });
+        bar.appendChild(b);
+        return b;
+      }
+      makeChip("rm-chip-unest", "unestimated", "Unestimated");
+      makeChip("rm-chip-hot", "hot", "Hot / Blocked");
+      makeChip("rm-chip-risks", "risks", "Risks");
+
+      var countEl = document.createElement("span");
+      countEl.className = "rm-filter-count";
+      countEl.id = "rm-filter-count";
+      bar.appendChild(countEl);
+
+      var clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "rm-filter-clear";
+      clearBtn.id = "rm-filter-clear";
+      clearBtn.textContent = "Clear";
+      clearBtn.hidden = true;
+      clearBtn.addEventListener("click", function () {
+        filterState.query = "";
+        filterState.owner = "";
+        filterState.unestimated = false;
+        filterState.hot = false;
+        filterState.risks = false;
+        search.value = "";
+        ownerSel.value = "";
+        render();
+      });
+      bar.appendChild(clearBtn);
+
+      header.parentNode.insertBefore(bar, scrollEl);
+    }
+  }
+
+  function backwardDepsForTask(task) {
+    var out = [];
+    if (!task || task.isRoot || task.locked) {
+      return out;
+    }
+    var taskRel = primaryRelease(task);
+    if (!taskRel) {
+      return out;
+    }
+    var i;
+    var p;
+    var c;
+    var pRel;
+    var cRel;
+    var pids = task.parentIds || [];
+    for (i = 0; i < pids.length; i++) {
+      p = taskById(pids[i]);
+      if (!p || p.isRoot || p.locked) {
+        continue;
+      }
+      pRel = primaryRelease(p);
+      if (pRel && cmpRel(taskRel, pRel) < 0) {
+        out.push({
+          kind: "earlier-than-parent",
+          other: p,
+          otherRel: pRel,
+          taskRel: taskRel,
+          text: "Scheduled in " + taskRel + " before parent " + p.monogram + " (" + pRel + ")"
+        });
+      }
+    }
+    var cids = task.subtaskIds || [];
+    for (i = 0; i < cids.length; i++) {
+      c = taskById(cids[i]);
+      if (!c || c.isRoot || c.locked) {
+        continue;
+      }
+      cRel = primaryRelease(c);
+      if (cRel && cmpRel(cRel, taskRel) < 0) {
+        out.push({
+          kind: "later-than-child",
+          other: c,
+          otherRel: cRel,
+          taskRel: taskRel,
+          text: "Scheduled in " + taskRel + " after subtask " + c.monogram + " (" + cRel + ")"
+        });
+      }
+    }
+    return out;
+  }
+
+  function subtreeStats(task) {
+    var total = 0;
+    var done = 0;
+    var openDays = 0;
+    var seen = {};
+    var stack = (task && task.subtaskIds) ? task.subtaskIds.slice() : [];
+    var guard = 0;
+    while (stack.length && guard < 600) {
+      guard++;
+      var id = stack.pop();
+      if (!id || seen[id] || id === task.id) {
+        continue;
+      }
+      seen[id] = true;
+      var child = taskById(id);
+      if (!child || child.isRoot || child.locked) {
+        continue;
+      }
+      total++;
+      if (isClosed(child)) {
+        done++;
+      } else if (child.fibonacci && !child.hasRoadmap) {
+        openDays += Number(child.fibonacci);
+      }
+      var kids = child.subtaskIds || [];
+      for (var i = 0; i < kids.length; i++) {
+        if (!seen[kids[i]]) {
+          stack.push(kids[i]);
+        }
+      }
+    }
+    return { total: total, done: done, openDays: openDays };
+  }
+
+  function isTaskUnestimated(task) {
+    return !!task && !task.isRoot && !task.locked && !isClosed(task) && !task.hasRoadmap && !task.fibonacci;
+  }
+
+  function isTaskHot(task) {
+    if (!task || task.isRoot || task.locked || isClosed(task)) {
+      return false;
+    }
+    return isLate(task) || isBlocked(task) || (typeof task.priorityValue === "number" && task.priorityValue >= 80);
+  }
+
+  function isTaskRisk(task) {
+    if (!task || task.isRoot || task.locked) {
+      return false;
+    }
+    if (backwardDepsForTask(task).length > 0) {
+      return true;
+    }
+    if (isClosed(task)) {
+      return false;
+    }
+    return isLate(task) || releaseKind(primaryRelease(task)) === "past";
+  }
+
+  function hasActiveFilter() {
+    return !!(
+      (filterState.query && filterState.query.trim())
+      || filterState.owner
+      || filterState.unestimated
+      || filterState.hot
+      || filterState.risks
+    );
+  }
+
+  function taskMatchesFilter(task) {
+    if (!task || task.isRoot) {
+      return false;
+    }
+    var q = (filterState.query || "").trim().toLowerCase();
+    if (q) {
+      var hay = [
+        task.monogram || "",
+        task.title || "",
+        task.owner || "(none)",
+        task.statusName || "",
+        (task.releases || []).join(" ")
+      ].join(" ").toLowerCase();
+      if (hay.indexOf(q) === -1) {
+        return false;
+      }
+    }
+    if (filterState.owner === "__none__") {
+      if (task.owner) {
+        return false;
+      }
+    } else if (filterState.owner) {
+      if (task.owner !== filterState.owner) {
+        return false;
+      }
+    }
+    if (filterState.unestimated && !isTaskUnestimated(task)) {
+      return false;
+    }
+    if (filterState.hot && !isTaskHot(task)) {
+      return false;
+    }
+    if (filterState.risks && !isTaskRisk(task)) {
+      return false;
+    }
+    return true;
+  }
+
+  function computeBoardHealthAndFilters() {
+    var total = 0;
+    var done = 0;
+    var openDays = 0;
+    var unest = 0;
+    var hot = 0;
+    var riskTasks = 0;
+    var backTasks = 0;
+    var overdue = 0;
+    var spillover = 0;
+    var owners = {};
+    var i;
+    var t;
+    for (i = 0; i < DATA.tasks.length; i++) {
+      t = DATA.tasks[i];
+      if (t.isRoot || t.locked) {
+        continue;
+      }
+      total++;
+      if (isClosed(t)) {
+        done++;
+      } else {
+        if (t.fibonacci && !t.hasRoadmap) {
+          openDays += Number(t.fibonacci);
+        }
+        if (isLate(t)) {
+          overdue++;
+        }
+        if (releaseKind(primaryRelease(t)) === "past") {
+          spillover++;
+        }
+      }
+      if (t.owner) {
+        owners[t.owner] = true;
+      }
+      if (isTaskUnestimated(t)) {
+        unest++;
+      }
+      if (isTaskHot(t)) {
+        hot++;
+      }
+      if (backwardDepsForTask(t).length > 0) {
+        backTasks++;
+      }
+      if (isTaskRisk(t)) {
+        riskTasks++;
+      }
+    }
+
+    var active = hasActiveFilter();
+    activeFilterMatches = active ? {} : null;
+    filterOpenAncestors = {};
+    filterOpenColumns = {};
+    var matchCount = 0;
+    if (active) {
+      for (i = 0; i < DATA.tasks.length; i++) {
+        t = DATA.tasks[i];
+        if (t.isRoot) {
+          continue;
+        }
+        if (taskMatchesFilter(t)) {
+          activeFilterMatches[t.id] = true;
+          matchCount++;
+          filterOpenColumns[primaryRelease(t) || ""] = true;
+          var anc = sameReleaseParent(t);
+          var guard = 0;
+          while (anc && guard < 12) {
+            guard++;
+            filterOpenAncestors[anc.id] = true;
+            anc = sameReleaseParent(anc);
+          }
+        }
+      }
+    }
+
+    // Update header health strip
+    var topLeft = document.querySelector(".rm-top > div:first-child");
+    if (topLeft) {
+      var healthEl = document.getElementById("rm-health");
+      if (!healthEl) {
+        healthEl = document.createElement("div");
+        healthEl.id = "rm-health";
+        healthEl.className = "rm-health";
+        topLeft.appendChild(healthEl);
+      }
+      healthEl.innerHTML = "";
+      var pct = total ? Math.round(100 * done / total) : 0;
+      var bar = document.createElement("span");
+      bar.className = "rm-health-bar";
+      var barFill = document.createElement("i");
+      barFill.style.width = pct + "%";
+      bar.appendChild(barFill);
+      healthEl.appendChild(bar);
+
+      var txt = document.createElement("span");
+      txt.className = "rm-health-text";
+      txt.textContent = done + " / " + total + " done (" + pct + "%)"
+        + (openDays ? " \u00b7 " + openDays + "d open" : "");
+      healthEl.appendChild(txt);
+
+      if (riskTasks > 0) {
+        var rPill = document.createElement("button");
+        rPill.type = "button";
+        rPill.className = "rm-risk-pill" + (filterState.risks ? " on" : "");
+        rPill.textContent = "\u26a0 " + riskTasks + (riskTasks === 1 ? " risk" : " risks");
+        var parts = [];
+        if (backTasks) { parts.push(backTasks + " backward dep"); }
+        if (overdue) { parts.push(overdue + " overdue"); }
+        if (spillover) { parts.push(spillover + " open in past release"); }
+        rPill.title = parts.join(" \u00b7 ") + " (click to filter)";
+        rPill.addEventListener("click", function () {
+          filterState.risks = !filterState.risks;
+          render();
+        });
+        healthEl.appendChild(rPill);
+      }
+    }
+
+    // Update filter bar chips & owner options
+    var ownerSel = document.getElementById("rm-owner-filter");
+    if (ownerSel) {
+      var prevOwner = filterState.owner;
+      var ownerNames = Object.keys(owners).sort();
+      ownerSel.innerHTML = "";
+      var optAll = document.createElement("option");
+      optAll.value = "";
+      optAll.textContent = "All owners";
+      ownerSel.appendChild(optAll);
+      var optNone = document.createElement("option");
+      optNone.value = "__none__";
+      optNone.textContent = "(unassigned)";
+      ownerSel.appendChild(optNone);
+      for (i = 0; i < ownerNames.length; i++) {
+        var o = document.createElement("option");
+        o.value = ownerNames[i];
+        o.textContent = "@" + ownerNames[i];
+        ownerSel.appendChild(o);
+      }
+      ownerSel.value = prevOwner;
+    }
+
+    var chipUnest = document.getElementById("rm-chip-unest");
+    if (chipUnest) {
+      chipUnest.textContent = "Unestimated (" + unest + ")";
+      chipUnest.className = "rm-fchip" + (filterState.unestimated ? " on" : "");
+    }
+    var chipHot = document.getElementById("rm-chip-hot");
+    if (chipHot) {
+      chipHot.textContent = "Hot / Blocked (" + hot + ")";
+      chipHot.className = "rm-fchip" + (filterState.hot ? " on" : "");
+    }
+    var chipRisks = document.getElementById("rm-chip-risks");
+    if (chipRisks) {
+      chipRisks.textContent = "Risks (" + riskTasks + ")";
+      chipRisks.className = "rm-fchip" + (riskTasks > 0 ? " is-risk" : "") + (filterState.risks ? " on" : "");
+    }
+    var countEl = document.getElementById("rm-filter-count");
+    if (countEl) {
+      countEl.textContent = active ? ("Matching " + matchCount + " / " + total) : "";
+    }
+    var clearBtn = document.getElementById("rm-filter-clear");
+    if (clearBtn) {
+      clearBtn.hidden = !active;
+    }
+  }
+
+  function clearSpotlight() {
+    var svg = document.getElementById("rm-wires");
+    if (svg) {
+      var paths = svg.querySelectorAll("path");
+      for (var i = 0; i < paths.length; i++) {
+        paths[i].classList.remove("is-lit");
+        paths[i].classList.remove("is-dim-wire");
+      }
+    }
+    var linked = board.querySelectorAll(".rm-card.is-linked");
+    for (var j = 0; j < linked.length; j++) {
+      linked[j].classList.remove("is-linked");
+    }
+  }
+
+  function spotlightTask(taskId) {
+    if (dragging) {
+      return;
+    }
+    var svg = document.getElementById("rm-wires");
+    if (!svg) {
+      return;
+    }
+    var idStr = String(taskId);
+    var paths = svg.querySelectorAll("path[data-from]");
+    if (!paths.length) {
+      return;
+    }
+    var touchedIds = {};
+    var anyHit = false;
+    var i;
+    for (i = 0; i < paths.length; i++) {
+      var p = paths[i];
+      var fromId = p.getAttribute("data-from");
+      var toId = p.getAttribute("data-to");
+      if (fromId === idStr || toId === idStr) {
+        anyHit = true;
+        touchedIds[fromId] = true;
+        touchedIds[toId] = true;
+      }
+    }
+    if (!anyHit) {
+      return;
+    }
+    for (i = 0; i < paths.length; i++) {
+      var pt = paths[i];
+      var hit = pt.getAttribute("data-from") === idStr || pt.getAttribute("data-to") === idStr;
+      pt.classList.toggle("is-lit", hit);
+      pt.classList.toggle("is-dim-wire", !hit);
+    }
+    Object.keys(touchedIds).forEach(function (cid) {
+      if (cid === idStr) {
+        return;
+      }
+      var el = cardNode(Number(cid));
+      if (el) {
+        el.classList.add("is-linked");
+      }
+    });
+  }
+
   function render() {
     var root = rootTask();
     var baseTitle = root ? root.monogram + " " + root.title : "Roadmap";
@@ -547,6 +1185,7 @@
         ? "Current " + current.join(", ")
         : "No release tag on this roadmap";
     }
+    computeBoardHealthAndFilters();
     board.innerHTML = "";
     var names = releaseNames();
     var unplanned = tasksIn(null);
@@ -585,6 +1224,7 @@
     var col = document.createElement("section");
     var assigned = 0;
     var open = 0;
+    var unestimated = 0;
     var i;
     for (i = 0; i < tasks.length; i++) {
       if (!isClosed(tasks[i])) {
@@ -593,11 +1233,14 @@
       if (tasks[i].fibonacci && !tasks[i].hasRoadmap) {
         assigned += Number(tasks[i].fibonacci);
       }
+      if (isTaskUnestimated(tasks[i])) {
+        unestimated++;
+      }
     }
     var capacity = releaseCapacity(release);
     var over = capacity && assigned > capacity;
     var wide = kind === "current" || release === nextReleaseName();
-    var foldedColumn = !!collapsedColumns[release || ""];
+    var foldedColumn = !!collapsedColumns[release || ""] && !filterOpenColumns[release || ""];
     var width = columnWidth(release, tasks, foldedColumn);
     col.className = "rm-col rm-" + kind + (over ? " rm-over" : "") + (wide && !foldedColumn ? " rm-wide" : "") + (foldedColumn ? " is-folded" : "");
     col.style.width = width + "px";
@@ -621,16 +1264,18 @@
     openDot.title = open + " open in this release";
     var chev = document.createElement("button");
     chev.type = "button";
-    chev.className = "rm-chev" + (collapsedColumns[release || ""] ? " is-shut" : "");
+    chev.className = "rm-chev" + (foldedColumn ? " is-shut" : "");
     chev.setAttribute("data-fold", "col:" + (release || ""));
     chev.innerHTML = '<span class="rm-caret">▾</span>';
     chev.title = "Fold this release";
     chev.addEventListener("click", function (event) {
       event.stopPropagation();
       var key = release || "";
-      var foldedNow = !collapsedColumns[key];
+      var isCurrentlyFolded = col.className.indexOf("is-folded") !== -1;
+      var foldedNow = !isCurrentlyFolded;
       if (foldedNow) {
         collapsedColumns[key] = true;
+        delete filterOpenColumns[key];
       } else {
         delete collapsedColumns[key];
       }
@@ -665,9 +1310,28 @@
     head.appendChild(row);
     var meta = document.createElement("div");
     meta.className = "rm-col-meta";
-    meta.textContent = (!release ? "Tasks with no matching tag · " : "")
-      + open + " open · " + assigned
+    meta.textContent = (!release ? "Tasks with no matching tag \u00b7 " : "")
+      + open + " open \u00b7 " + assigned
       + (capacity ? " / " + capacity : "") + " days";
+    if (over) {
+      var overTag = document.createElement("span");
+      overTag.className = "rm-over-tag";
+      overTag.textContent = "+" + (assigned - capacity) + "d over";
+      meta.appendChild(overTag);
+    }
+    if (unestimated > 0) {
+      var unestBtn = document.createElement("button");
+      unestBtn.type = "button";
+      unestBtn.className = "rm-meta-pill";
+      unestBtn.textContent = unestimated + " unest.";
+      unestBtn.title = "Filter to unestimated open tasks";
+      unestBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        filterState.unestimated = !filterState.unestimated;
+        render();
+      });
+      meta.appendChild(unestBtn);
+    }
     head.appendChild(meta);
     if (capacity) {
       var meter = document.createElement("div");
@@ -681,7 +1345,7 @@
     }
     col.appendChild(head);
     var nest = document.createElement("div");
-    nest.className = "rm-nest rm-col-nest" + (collapsedColumns[release || ""] ? " is-closed" : "");
+    nest.className = "rm-nest rm-col-nest" + (foldedColumn ? " is-closed" : "");
     nest.setAttribute("data-fold", "col:" + (release || ""));
     var cards = document.createElement("div");
     cards.className = "rm-cards rm-nest-inner";
@@ -711,6 +1375,20 @@
     for (i = 0; i < tops.length; i++) {
       renderBranch(cards, tops[i], tasks, idSet, true);
     }
+    //<edit>
+    if (canEdit()) {
+      var addFoot = document.createElement("button");
+      addFoot.type = "button";
+      addFoot.className = "rm-col-add";
+      addFoot.textContent = "+ Add task";
+      addFoot.title = release ? ("Add task to " + release) : "Add task with no release";
+      addFoot.addEventListener("click", function (event) {
+        event.stopPropagation();
+        openAddTask(null, release);
+      });
+      cards.appendChild(addFoot);
+    }
+    //</edit>
     nest.appendChild(cards);
     col.appendChild(nest);
     //<edit>
@@ -794,7 +1472,8 @@
     kids.sort(byPriority);
     if (kids.length) {
       var nest = document.createElement("div");
-      nest.className = "rm-nest" + (collapsedNodes[task.id] ? " is-closed" : "");
+      var isShut = !!collapsedNodes[task.id] && !filterOpenAncestors[task.id];
+      nest.className = "rm-nest" + (isShut ? " is-closed" : "");
       nest.setAttribute("data-fold", "task:" + task.id);
       var inner = document.createElement("div");
       inner.className = "rm-nest-inner";
@@ -818,6 +1497,13 @@
     }
     if (isLate(task) || isBlocked(task)) {
       cls += " rm-hot";
+    }
+    var backDeps = backwardDepsForTask(task);
+    if (backDeps.length) {
+      cls += " rm-back-dep";
+    }
+    if (activeFilterMatches) {
+      cls += activeFilterMatches[task.id] ? " is-match" : " is-dim";
     }
     card.className = cls;
     card.setAttribute("data-id", String(task.id));
@@ -859,6 +1545,11 @@
       chip.className = "rm-chip";
       chip.textContent = "Blocked";
       meta.appendChild(chip);
+    } else if (task.status === "progress" && !isClosed(task)) {
+      var prog = document.createElement("span");
+      prog.className = "rm-status-progress";
+      prog.textContent = task.statusName || "In Progress";
+      meta.appendChild(prog);
     } else if (task.points) {
       var pts = document.createElement("span");
       pts.textContent = task.points + " pts";
@@ -873,30 +1564,41 @@
       badge.textContent = "Roadmap";
       idrow.appendChild(badge);
     }
+    if (backDeps.length) {
+      var bBadge = document.createElement("span");
+      bBadge.className = "rm-back-badge";
+      bBadge.textContent = "\u26a0 Back dep";
+      bBadge.title = backDeps.map(function (d) { return d.text; }).join("\n");
+      idrow.appendChild(bBadge);
+    }
     var fold = null;
     if (sameColumnKids(task)) {
+      var nodeFolded = !!collapsedNodes[task.id] && !filterOpenAncestors[task.id];
       fold = document.createElement("button");
       fold.type = "button";
-      fold.className = "rm-chev" + (collapsedNodes[task.id] ? " is-shut" : "");
+      fold.className = "rm-chev" + (nodeFolded ? " is-shut" : "");
       fold.setAttribute("data-fold", "task:" + task.id);
       fold.innerHTML = '<span class="rm-caret">▾</span>';
-      fold.title = collapsedNodes[task.id] ? "Unfold" : "Fold";
+      fold.title = nodeFolded ? "Unfold" : "Fold";
       fold.addEventListener("mousedown", function (event) {
         event.stopPropagation();
       });
       fold.addEventListener("click", function (event) {
         event.stopPropagation();
-        if (collapsedNodes[task.id]) {
-          delete collapsedNodes[task.id];
-        } else {
+        var isShutNow = fold.className.indexOf("is-shut") !== -1;
+        var nextShut = !isShutNow;
+        if (nextShut) {
           collapsedNodes[task.id] = true;
+          delete filterOpenAncestors[task.id];
+        } else {
+          delete collapsedNodes[task.id];
         }
         persistFolds();
         var branch = card.parentNode;
         var nest = branch ? branch.querySelector(".rm-nest") : null;
         if (nest && nest.parentNode === branch) {
-          animateNest(nest, !!collapsedNodes[task.id]);
-          fold.className = "rm-chev" + (collapsedNodes[task.id] ? " is-shut" : "");
+          animateNest(nest, nextShut);
+          fold.className = "rm-chev" + (nextShut ? " is-shut" : "");
           window.setTimeout(drawLines, 360);
           return;
         }
@@ -932,13 +1634,71 @@
       card.appendChild(crumbEl(crumb));
     }
     card.appendChild(titleRow);
+    if (!task.locked && task.subtaskIds && task.subtaskIds.length) {
+      var subStats = subtreeStats(task);
+      if (subStats.total > 0) {
+        var subEl = document.createElement("div");
+        var subPct = Math.round(100 * subStats.done / subStats.total);
+        subEl.className = "rm-subprog" + (subStats.done === subStats.total ? " is-done" : "");
+        subEl.title = subStats.done + " of " + subStats.total + " subtasks done"
+          + (subStats.openDays ? " \u00b7 " + subStats.openDays + " open days in subtree" : "");
+        var subBar = document.createElement("span");
+        subBar.className = "rm-subprog-bar";
+        var subFill = document.createElement("i");
+        subFill.style.width = subPct + "%";
+        subBar.appendChild(subFill);
+        var subTxt = document.createElement("span");
+        subTxt.textContent = subStats.done + "/" + subStats.total
+          + (subStats.openDays ? " \u00b7 " + subStats.openDays + "d" : "");
+        subEl.appendChild(subBar);
+        subEl.appendChild(subTxt);
+        card.appendChild(subEl);
+      }
+    }
     if (task.fibonacci) {
       var days = document.createElement("span");
       days.className = "rm-days" + (isLate(task) ? " rm-late" : "");
       days.textContent = task.fibonacci + "d";
+      //<edit>
+      if (canEdit() && !task.locked) {
+        days.className += " is-editable";
+        days.title = "Click for quick Fibonacci days estimate";
+        days.addEventListener("mousedown", function (event) {
+          event.stopPropagation();
+        });
+        days.addEventListener("click", function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          openFibPop(task, days);
+        });
+      }
+      //</edit>
       meta.insertBefore(days, spacer);
+    } else {
+      //<edit>
+      if (canEdit() && !task.locked && !isClosed(task) && !task.hasRoadmap) {
+        var addDays = document.createElement("button");
+        addDays.type = "button";
+        addDays.className = "rm-days-add";
+        addDays.textContent = "+d";
+        addDays.title = "Quick-set Fibonacci days";
+        addDays.addEventListener("mousedown", function (event) {
+          event.stopPropagation();
+        });
+        addDays.addEventListener("click", function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          openFibPop(task, addDays);
+        });
+        meta.insertBefore(addDays, spacer);
+      }
+      //</edit>
     }
     card.appendChild(meta);
+    card.addEventListener("mouseenter", function () {
+      spotlightTask(task.id);
+    });
+    card.addEventListener("mouseleave", clearSpotlight);
     card.title = hoverText(task);
     var more = document.createElement("button");
     more.type = "button";
@@ -973,6 +1733,8 @@
     });
     card.addEventListener("dragstart", function (event) {
       menu.hidden = true;
+      closeFibPop();
+      clearSpotlight();
       dragging = true;
       dragCancelled = false;
       dragId = task.id;
@@ -1039,19 +1801,22 @@
         if (!from || !to || !cardShown(from) || !cardShown(to)) {
           continue;
         }
-        if (!neighborBands(closestEl(to, ".rm-col"), closestEl(from, ".rm-col"))) {
-          continue;
-        }
         fromCol = columnIndex(primaryRelease(child));
         toCol = columnIndex(primaryRelease(task));
         if (fromCol < 0 || toCol < 0 || fromCol === toCol) {
           continue;
         }
-        pairs.push({from: from, to: to, wrong: fromCol < toCol});
+        var pRel = primaryRelease(task);
+        var cRel = primaryRelease(child);
+        var isWrong = !!(pRel && cRel && cmpRel(cRel, pRel) < 0);
+        if (!isWrong && !neighborBands(closestEl(to, ".rm-col"), closestEl(from, ".rm-col"))) {
+          continue;
+        }
+        pairs.push({from: from, to: to, wrong: isWrong, fromId: task.id, toId: child.id});
       }
     }
     for (i = 0; i < pairs.length; i++) {
-      curveWire(svg, pairs[i].to, pairs[i].from);
+      curveWire(svg, pairs[i].to, pairs[i].from, pairs[i].wrong, pairs[i].fromId, pairs[i].toId);
     }
     sizeWires(svg);
   }
@@ -1094,24 +1859,28 @@
     return true;
   }
 
-  function curveWire(svg, parentEl, childEl) {
+  function curveWire(svg, parentEl, childEl, isWrong, fromId, toId) {
     var ns = "http://www.w3.org/2000/svg";
     if (!svg.querySelector("marker")) {
       var defs = document.createElementNS(ns, "defs");
-      var marker = document.createElementNS(ns, "marker");
-      marker.setAttribute("id", "rm-arrow");
-      marker.setAttribute("viewBox", "0 0 10 10");
-      marker.setAttribute("refX", "0");
-      marker.setAttribute("refY", "5");
-      marker.setAttribute("markerWidth", "10");
-      marker.setAttribute("markerHeight", "10");
-      marker.setAttribute("markerUnits", "userSpaceOnUse");
-      marker.setAttribute("orient", "auto");
-      var head = document.createElementNS(ns, "path");
-      head.setAttribute("d", "M0,1 L9,5 L0,9 Z");
-      head.setAttribute("fill", "#5c6b82");
-      marker.appendChild(head);
-      defs.appendChild(marker);
+      function addMarker(id, fillColor) {
+        var m = document.createElementNS(ns, "marker");
+        m.setAttribute("id", id);
+        m.setAttribute("viewBox", "0 0 10 10");
+        m.setAttribute("refX", "0");
+        m.setAttribute("refY", "5");
+        m.setAttribute("markerWidth", "10");
+        m.setAttribute("markerHeight", "10");
+        m.setAttribute("markerUnits", "userSpaceOnUse");
+        m.setAttribute("orient", "auto");
+        var h = document.createElementNS(ns, "path");
+        h.setAttribute("d", "M0,1 L9,5 L0,9 Z");
+        h.setAttribute("fill", fillColor);
+        m.appendChild(h);
+        defs.appendChild(m);
+      }
+      addMarker("rm-arrow", "#5c6b82");
+      addMarker("rm-arrow-back", "#dc2626");
       svg.appendChild(defs);
     }
     var a = boxOf(parentEl);
@@ -1125,16 +1894,27 @@
     var y1 = (a.top + a.bottom) / 2;
     var y2 = (b.top + b.bottom) / 2;
     var pull = Math.max(28, Math.abs(x2 - x1) * 0.45);
+    var arcLift = isWrong ? -28 : 0;
     var d = "M" + x1 + "," + y1
-      + " C" + (x1 + dir * pull) + "," + y1
-      + " " + (x2 - dir * pull) + "," + y2
+      + " C" + (x1 + dir * pull) + "," + (y1 + arcLift)
+      + " " + (x2 - dir * pull) + "," + (y2 + arcLift)
       + " " + x2 + "," + y2;
     var path = document.createElementNS(ns, "path");
     path.setAttribute("d", d);
     path.setAttribute("fill", "none");
-    path.setAttribute("stroke", "#5c6b82");
-    path.setAttribute("stroke-width", "1.6");
-    path.setAttribute("marker-end", "url(#rm-arrow)");
+    path.setAttribute("stroke", isWrong ? "#dc2626" : "#5c6b82");
+    path.setAttribute("stroke-width", isWrong ? "2.2" : "1.6");
+    if (isWrong) {
+      path.setAttribute("stroke-dasharray", "6 4");
+      path.setAttribute("data-wrong", "1");
+    }
+    if (fromId) {
+      path.setAttribute("data-from", String(fromId));
+    }
+    if (toId) {
+      path.setAttribute("data-to", String(toId));
+    }
+    path.setAttribute("marker-end", isWrong ? "url(#rm-arrow-back)" : "url(#rm-arrow)");
     svg.appendChild(path);
   }
 
@@ -1607,6 +2387,50 @@
       setTaskDays(task, val);
       return null;
     });
+  }
+
+  function closeFibPop() {
+    if (fibPop && fibPop.parentNode) {
+      fibPop.parentNode.removeChild(fibPop);
+    }
+    fibPop = null;
+  }
+
+  function openFibPop(task, anchor) {
+    closeFibPop();
+    var pop = document.createElement("div");
+    pop.className = "rm-fib-pop";
+    var choices = [null, 1, 2, 3, 5, 8, 13, 21];
+    var current = task.fibonacci ? Number(task.fibonacci) : null;
+    for (var i = 0; i < choices.length; i++) {
+      (function (val) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = val === null ? "\u2014" : String(val);
+        b.title = val === null ? "Clear estimate" : (val + " days");
+        if (val === current) {
+          b.className = "is-current";
+        }
+        b.addEventListener("click", function (event) {
+          event.stopPropagation();
+          closeFibPop();
+          setTaskDays(task, val);
+        });
+        pop.appendChild(b);
+      })(choices[i]);
+    }
+    (app || document.body).appendChild(pop);
+    var r = anchor.getBoundingClientRect();
+    var pw = pop.offsetWidth || 260;
+    var ph = pop.offsetHeight || 40;
+    var left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left));
+    var top = r.bottom + 6;
+    if (top + ph + 8 > window.innerHeight) {
+      top = Math.max(8, r.top - ph - 6);
+    }
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+    fibPop = pop;
   }
 
   function setTaskDays(task, days) {
@@ -2283,9 +3107,11 @@
       nest = nests[i];
       key = nest.getAttribute("data-fold") || "";
       if (key.indexOf("col:") === 0) {
-        closed = !!collapsedColumns[key.substring(4)];
+        var colKey = key.substring(4);
+        closed = !!collapsedColumns[colKey] && !filterOpenColumns[colKey];
       } else if (key.indexOf("task:") === 0) {
-        closed = !!collapsedNodes[parseInt(key.substring(5), 10)];
+        var taskKey = parseInt(key.substring(5), 10);
+        closed = !!collapsedNodes[taskKey] && !filterOpenAncestors[taskKey];
       } else {
         continue;
       }
@@ -2297,9 +3123,11 @@
     for (i = 0; i < chevs.length; i++) {
       key = chevs[i].getAttribute("data-fold") || "";
       if (key.indexOf("col:") === 0) {
-        closed = !!collapsedColumns[key.substring(4)];
+        var cKey = key.substring(4);
+        closed = !!collapsedColumns[cKey] && !filterOpenColumns[cKey];
       } else if (key.indexOf("task:") === 0) {
-        closed = !!collapsedNodes[parseInt(key.substring(5), 10)];
+        var tKey = parseInt(key.substring(5), 10);
+        closed = !!collapsedNodes[tKey] && !filterOpenAncestors[tKey];
       } else {
         continue;
       }
@@ -3153,10 +3981,49 @@
     dragHint.style.top = top + "px";
   }
 
-  function showDragHint(x, y, cancelled) {
+  function dragBackwardWarning(taskId, targetRelease, targetParentId) {
+    if (!targetRelease || !taskId) {
+      return "";
+    }
+    var task = taskById(taskId);
+    if (!task) {
+      return "";
+    }
+    if (targetParentId && targetParentId !== DATA.rootId) {
+      var parent = taskById(targetParentId);
+      if (parent && !parent.isRoot && !parent.locked) {
+        var pRel = primaryRelease(parent);
+        if (pRel && cmpRel(targetRelease, pRel) < 0) {
+          return "\u26a0 Earlier than parent " + parent.monogram + " (" + pRel + ")";
+        }
+      }
+    }
+    var kids = task.subtaskIds || [];
+    for (var i = 0; i < kids.length; i++) {
+      var child = taskById(kids[i]);
+      if (!child || child.isRoot || child.locked) {
+        continue;
+      }
+      var cRel = primaryRelease(child);
+      if (cRel && cmpRel(cRel, targetRelease) < 0) {
+        return "\u26a0 Later than subtask " + child.monogram + " (" + cRel + ")";
+      }
+    }
+    return "";
+  }
+
+  function showDragHint(x, y, cancelled, warnText) {
     var el = ensureDragHint();
-    el.textContent = cancelled ? "Drag cancelled" : "Right-click, Ctrl, or Esc to cancel";
-    el.className = cancelled ? "rm-drag-hint is-cancelled" : "rm-drag-hint";
+    if (cancelled) {
+      el.textContent = "Drag cancelled";
+      el.className = "rm-drag-hint is-cancelled";
+    } else if (warnText) {
+      el.textContent = warnText + " \u00b7 Right-click, Ctrl, or Esc to cancel";
+      el.className = "rm-drag-hint is-warn";
+    } else {
+      el.textContent = "Right-click, Ctrl, or Esc to cancel";
+      el.className = "rm-drag-hint";
+    }
     el.style.display = "block";
     positionDragHint(x, y);
   }
@@ -3196,6 +4063,12 @@
       node = kids[i];
       if (node === placeholder) {
         continue;
+      }
+      if (node.className && node.className.indexOf("rm-col-add") !== -1) {
+        if (placeholder.parentNode !== container || placeholder.nextSibling !== node) {
+          container.insertBefore(placeholder, node);
+        }
+        return;
       }
       target = node.className && node.className.indexOf("rm-branch") !== -1
         ? (node.querySelector(".rm-card") || node)
@@ -3258,6 +4131,10 @@
     }
     if ((event.buttons & 2) || event.ctrlKey) {
       cancelDrag(event.clientX, event.clientY);
+      return;
+    }
+    if (board.contains(event.target)) {
+      positionDragHint(event.clientX, event.clientY);
       return;
     }
     showDragHint(event.clientX, event.clientY, false);
@@ -3330,11 +4207,16 @@
     var release = col.getAttribute("data-release") || "";
     if (col.className.indexOf("is-folded") !== -1) {
       clearPlaceholder();
-      dropPlan = {parentId: parentToKeep(taskById(dragId), release), release: release};
+      var foldParent = parentToKeep(taskById(dragId), release);
+      dropPlan = {parentId: foldParent, release: release};
+      showDragHint(event.clientX, event.clientY, false, dragBackwardWarning(dragId, release, foldParent));
       return;
     }
     ensurePlaceholder();
     if (event.target === placeholder && dropPlan && dropPlan.release === release) {
+      var curWarn = dragBackwardWarning(dragId, release, dropPlan.parentId);
+      placeholder.className = curWarn ? "rm-placeholder is-warn" : "rm-placeholder";
+      showDragHint(event.clientX, event.clientY, false, curWarn);
       return;
     }
     var cardHit = closestEl(event.target, ".rm-card");
@@ -3346,6 +4228,9 @@
       }
       placeUnderCard(cardHit, event.clientY);
       dropPlan = {parentId: cid, release: release};
+      var subWarn = dragBackwardWarning(dragId, release, cid);
+      placeholder.className = subWarn ? "rm-placeholder is-warn" : "rm-placeholder";
+      showDragHint(event.clientX, event.clientY, false, subWarn);
       return;
     }
     var stack = col.querySelector(".rm-cards");
@@ -3358,6 +4243,9 @@
     }
     insertAtY(stack, event.clientY);
     dropPlan = {parentId: DATA.rootId, release: release};
+    var mainWarn = dragBackwardWarning(dragId, release, DATA.rootId);
+    placeholder.className = mainWarn ? "rm-placeholder is-warn" : "rm-placeholder";
+    showDragHint(event.clientX, event.clientY, false, mainWarn);
   });
 
   board.addEventListener("drop", function (event) {

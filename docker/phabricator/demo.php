@@ -53,8 +53,6 @@ RoadmapPhabricatorRender
 Normal remarkup still works here: **bold**, lists, and mentions.
 EOT;
 roadmap_demo_set_body($actor, $root, $description);
-require_once dirname(__FILE__).'/rich.php';
-roadmap_demo_rich($actor, $root, $projects);
 $api = roadmap_demo_ensure(
   $actor,
   'Public API',
@@ -95,6 +93,8 @@ roadmap_demo_ensure(
   $root->getPHID(),
   '',
   strtotime('2026-10-01 UTC'));
+require_once dirname(__FILE__).'/rich.php';
+roadmap_demo_rich($actor, $root, $projects);
 
 @mkdir('/opt/roadmap-out', 0777, true);
 file_put_contents('/opt/roadmap-out/api-token.txt', $token."\n");
@@ -136,11 +136,12 @@ function roadmap_demo_prepare_config() {
         'caption' => 'How many Fibonacci days this release can hold.',
       ),
     ));
-  echo "Wrote statuses and the deadline field.\n";
+  roadmap_demo_set_config('roadmap.release-pattern', '2.#');
+  echo "Wrote statuses, custom fields, and release pattern.\n";
 }
 
 function roadmap_demo_set_config($key, $value) {
-  $json = json_encode($value);
+  $payload = is_string($value) ? $value : json_encode($value);
   $cmd = '/srv/phabricator/bin/config set '.escapeshellarg($key).' --stdin';
   $spec = array(
     0 => array('pipe', 'r'),
@@ -151,7 +152,7 @@ function roadmap_demo_set_config($key, $value) {
   if (!is_resource($proc)) {
     throw new Exception('Could not run bin/config.');
   }
-  fwrite($pipes[0], $json);
+  fwrite($pipes[0], $payload);
   fclose($pipes[0]);
   $stdout = stream_get_contents($pipes[1]);
   $stderr = stream_get_contents($pipes[2]);

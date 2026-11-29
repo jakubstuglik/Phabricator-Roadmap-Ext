@@ -80,17 +80,16 @@ foreach (array(
   'Data import',
   'Billing migration',
 ) as $old_title) {
-  $old = id(new ManiphestTask())->loadOneWhere('title = %s', $old_title);
-  if (!$old) {
-    continue;
+  $olds = id(new ManiphestTask())->loadAllWhere('title = %s', $old_title);
+  foreach ($olds as $old) {
+    $body = $old->getDescription();
+    if (strpos($body, 'RoadmapPhabricatorRender') === false) {
+      continue;
+    }
+    $clean = trim(preg_replace('/^RoadmapPhabricatorRender.*$/m', '', $body));
+    $clean .= "\n\nThe live roadmap is T".$root->getID().".";
+    reseed_body($actor, $old, $clean);
   }
-  $body = $old->getDescription();
-  if (strpos($body, 'RoadmapPhabricatorRender') === false) {
-    continue;
-  }
-  $clean = trim(preg_replace('/^RoadmapPhabricatorRender.*$/m', '', $body));
-  $clean .= "\n\nThe live roadmap is T".$root->getID().".";
-  reseed_body($actor, $old, $clean);
 }
 
 $priority_by_title = array(

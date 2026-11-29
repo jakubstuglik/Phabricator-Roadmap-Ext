@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
+### Added
+- **Executive Roadmap Health & Risk Strip:** Top header now displays an overall completion progress bar (`done / total (%) · open days`) and a clickable `⚠ N risks` badge summarizing backward cross-release dependencies, overdue open tasks, and past-release open spillover.
+- **Backward Cross-Release Dependency Detection & Drag Guardrail:** Dependency arrows pointing backwards through releases now render even across non-adjacent open columns in dashed crimson with red arrowheads, offending tiles get a `⚠ Back dep` badge, and dragging a tile into a release that would create a backward dependency warns immediately in both the placeholder and cursor-following hint.
+- **Quick Filter, Instant Search & Auto-Unfold Focus Bar:** Compact filter row (`/` to search by ID/title/owner, owner dropdown, `Unestimated`, `Hot / Blocked`, and `Risks` toggle chips) that softly dims non-matching cards and automatically expands folded past-release columns and collapsed same-release parents to reveal every matching card — folding them back when cleared.
+- **Subtree Progress Rollups on Parent Cards:** Parent cards show a compact mini progress bar and `done/total · openDays` rollup across their entire descendant tree, making **First level** planning actionable without unfolding every epic.
+- **2-Click Inline Fibonacci Estimator Popover:** Clicking any editable task's `Nd` badge (or `+d` on unestimated cards) opens an inline Fibonacci pill picker (`—`, `1..21`) for rapid estimation without modals (backed by new `taskDays` and `capacity` actions in `RoadmapAPIController.php` for Phabricator embedded mode, alongside Conduit in Chrome extension and standalone `--edit` modes).
+- **Overload & Unestimated ("Dark Matter") Band Indicators:** Over-capacity bands turn vivid crimson and show `+Xd over`; bands with unestimated open work show a clickable `N unest.` pill.
+- **Hover Dependency Blast-Radius Spotlight, Compact Density Mode, `+ Add task` Column Footer & Keyboard Shortcuts (`?`):** Hovering any card highlights its connected cross-release dependency wires and linked cards; `Compact` (`C`) increases board density; open columns include a discoverable `+ Add task` footer button; `?` opens a shortcut cheat-sheet.
+
+### Fixed
+- **Fresh Docker demo seeding (`docker-compose.yml`, `docker/phabricator/demo.php`, `reseed.php`):** Fixed Phabricator container healthcheck `Host:` header, task creation order in `demo.php`, string config quoting for `roadmap.release-pattern`, and idempotent multi-match cleanup in `reseed.php` so `docker compose down -v && docker compose up -d` + seeding works cleanly from an empty database.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

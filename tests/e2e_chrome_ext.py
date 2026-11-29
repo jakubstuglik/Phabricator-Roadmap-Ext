@@ -201,14 +201,16 @@ def main():
                     page.click('button[type="submit"]')
                     page.wait_for_load_state("networkidle")
 
-                    # 3. On T34 (where server PHP extension IS active), Chrome extension must step aside
-                    page.goto(f"{PHAB_URL}/T34", wait_until="networkidle")
+                    # 3. On the seeded root roadmap (where server PHP extension IS active), Chrome extension must step aside
+                    root_file = ROOT / "out" / "root-task.txt"
+                    demo_root = root_file.read_text(encoding="utf-8").strip() if root_file.is_file() else "T34"
+                    page.goto(f"{PHAB_URL}/{demo_root}", wait_until="networkidle")
                     page.wait_for_selector("iframe.roadmap-frame")
                     page.wait_for_timeout(400)
                     t_assert(
                         page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').count() == 0
                         and page.locator("iframe.roadmap-frame").count() == 1,
-                        "Chrome extension steps aside cleanly when server PHP extension already rendered T34",
+                        f"Chrome extension steps aside cleanly when server PHP extension already rendered {demo_root}",
                     )
 
                     # 4. On plain task T<root_id> (NO trigger line): starts with NO roadmap

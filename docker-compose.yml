@@ -57,7 +57,7 @@ services:
       - ./params.json:/opt/roadmap-params.json:ro
       - ./docker/phabricator:/opt/phabricator-seed:ro
     healthcheck:
-      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/') === false ? 1 : 0);"]
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/', false, stream_context_create(array('http'=>array('header'=>'Host: phabricator.localtest.me:8088')))) === false ? 1 : 0);"]
       interval: 10s
       timeout: 5s
       retries: 40
