@@ -112,6 +112,40 @@ if (!$actor) {
 $cleanup = array();
 try {
   // ------------------------------------------------------------------
+  // Test 0: Site-wide config roadmap.release-pattern & releases: glob list
+  // ------------------------------------------------------------------
+  t_eq(RoadmapGraph::defaultReleasePattern(), '2.#', 'site-wide roadmap.release-pattern config is read');
+  $glob_root = make_temp_task($actor, '[TEST] Glob root', "RoadmapPhabricatorRender releases:2.100,2.120\n");
+  $cleanup[] = $glob_root;
+  $glob_graph = RoadmapGraph::load($actor, $glob_root->getID());
+  $glob_rel_names = array();
+  foreach ($glob_graph['releases'] as $r) {
+    $glob_rel_names[] = $r['name'];
+  }
+  sort($glob_rel_names, SORT_NATURAL);
+  t_eq($glob_rel_names, array('2.100', '2.120'), 'releases:2.100,2.120 filters release projects to exact list');
+
+  // ------------------------------------------------------------------
+  // Test 0b: Remarkup preview (contextObject=null) produces cache-safe /roadmap/embed/0/
+  // and does not poison markup_cache or break subsequent engines
+  // ------------------------------------------------------------------
+  $preview_engine = PhabricatorMarkupEngine::newManiphestMarkupEngine();
+  $preview_engine->setConfig('viewer', $actor);
+  $preprocessed = $preview_engine->preprocessText("RoadmapPhabricatorRender releases:2.#");
+  $preview_html = (string)$preview_engine->postprocessText($preprocessed);
+  t_assert(
+    strpos($preview_html, '/roadmap/embed/0/') !== false,
+    'preview without contextObject emits cache-safe /roadmap/embed/0/ iframe');
+
+  $task_engine = PhabricatorMarkupEngine::newManiphestMarkupEngine();
+  $task_engine->setConfig('viewer', $actor);
+  $task_engine->setConfig('contextObject', $glob_root);
+  $rendered_from_cached = (string)$task_engine->postprocessText($preprocessed);
+  t_assert(
+    strpos($rendered_from_cached, '/roadmap/embed/0/') !== false,
+    'postprocessing preview-cached markup on a real task emits valid iframe');
+
+  // ------------------------------------------------------------------
   // Test 1: RoadmapGraph::create with anchor_id = null attaches to root
   // ------------------------------------------------------------------
   $root = make_temp_task($actor, '[TEST] Root roadmap', "RoadmapPhabricatorRender\n");
@@ -210,6 +244,7 @@ try {
     file_put_contents($in_container_params, json_encode(array(
       'address' => 'http://phabricator.localtest.me/',
       'token' => $token,
+      'releasePattern' => '2.#',
     )));
     $cmd = 'php /opt/roadmap-bin/roadmap.php --task '.escapeshellarg($demo_root)
       .' --out '.escapeshellarg($tmp_html)

@@ -414,6 +414,8 @@ def run_live_tests(browser):
     page.wait_for_timeout(300)
 
     t_assert(len(errors) == 0, f"Live /{root_monogram} has zero page errors (got {errors})")
+    stock_graph_hidden = page.evaluate("""() => { const t = document.querySelector('table.object-graph-table'); return !t || t.offsetParent === null; }""")
+    t_assert(stock_graph_hidden, f"Stock Related Objects task graph is hidden on /{root_monogram}")
     t_assert(frame.locator(".rm-col.rm-current").count() >= 1, "Current release column rendered")
     t_assert(frame.locator(".rm-col.rm-past.is-folded").count() >= 1, "Past release columns start folded")
     t_assert(frame.locator("#rm-wires path").count() >= 1, "Cross-release SVG arrows rendered")
@@ -451,6 +453,19 @@ def run_live_tests(browser):
     page.wait_for_timeout(100)
     minor_visible_refolded = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-minor-event')).filter(el => el.offsetParent !== null).length""")
     t_assert(minor_visible_refolded == 0, "Clicking history toggle again re-folds minor events")
+    # Verify folded minor events do not leave stacked spacers (no large empty gap)
+    visible_spacers_between = page.evaluate("""() => {
+        const firstToggle = document.querySelector('.rm-history-shell');
+        if (!firstToggle) return 0;
+        let count = 0;
+        let cur = firstToggle.nextElementSibling;
+        while (cur && !cur.querySelector('.phui-timeline-major-event') && !cur.classList.contains('rm-history-shell')) {
+            if (cur.classList.contains('phui-timeline-spacer') && cur.offsetParent !== null) count++;
+            cur = cur.nextElementSibling;
+        }
+        return count;
+    }""")
+    t_assert(visible_spacers_between <= 1, f"Folded history hides internal spacers (found {visible_spacers_between} visible spacers)")
     # Any comment (.phui-timeline-major-event) present in the timeline must stay visible
     major_hidden = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-major-event')).filter(el => el.closest('.rm-history-hidden')).length""")
     t_assert(major_hidden == 0, "Major comment events are never hidden by history folding")

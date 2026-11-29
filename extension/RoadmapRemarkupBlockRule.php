@@ -5,11 +5,13 @@
  *
  *   RoadmapPhabricatorRender
  *   RoadmapPhabricatorRender T123
- *   RoadmapPhabricatorRender /^2\.\d+$/
- *   RoadmapPhabricatorRender T123 /^Sprint-\d+$/ days:roadmap.fibonacci
+ *   RoadmapPhabricatorRender releases:2.#
+ *   RoadmapPhabricatorRender T123 releases:Sprint-* days:roadmap.fibonacci
  *
  * Everything else in the description is normal remarkup. With no task id,
- * the graph is the task whose text is being rendered.
+ * the embed uses /roadmap/embed/0/ which resolves the viewed task from the
+ * parent page URL / Referer, keeping markupText() 100% pure and safe under
+ * Phabricator's markup_cache and live Edit previews.
  */
 final class RoadmapRemarkupBlockRule
   extends PhabricatorRemarkupCustomBlockRule {
@@ -19,7 +21,7 @@ final class RoadmapRemarkupBlockRule
   }
 
   public function getRuleVersion() {
-    return 11;
+    return 16;
   }
 
   public function getMatchingLineCount(array $lines, $cursor) {
@@ -40,20 +42,12 @@ final class RoadmapRemarkupBlockRule
     if ($parsed === null) {
       return $text;
     }
+
     $explicit_task = (int)$parsed['task'];
     $task_id = $explicit_task;
-    $context = $engine->getConfig('contextObject');
-    $is_task_context = ($context instanceof ManiphestTask);
-    if (!$task_id && $is_task_context) {
-      $task_id = (int)$context->getID();
-    }
-    if (!$task_id) {
-      return pht(
-        'RoadmapPhabricatorRender needs a task. Put it on a task, or add T123.');
-    }
 
     $query = array();
-    if ($explicit_task && $parsed['pattern'] !== roadmap_default_release_pattern()) {
+    if ($explicit_task && $parsed['pattern'] !== null) {
       $query['pattern'] = $parsed['pattern'];
     }
     if ($explicit_task && $parsed['days'] !== null) {
@@ -65,13 +59,14 @@ final class RoadmapRemarkupBlockRule
     }
 
     $out = array();
-    $is_own_roadmap = ($is_task_context && (!$explicit_task || $explicit_task === (int)$context->getID()));
     // Hide the stock Related Objects task graph and fold non-comment timeline
-    // history only when embedded on the roadmap task itself (never in comments
-    // or cross-task references).
-    if ($is_own_roadmap) {
-      $css = '.phui-object-box:has(table.object-graph-table){display:none !important}'
-        .'html:not(.rm-history-ready) .phui-timeline-shell:has(.phui-timeline-minor-event){display:none}'
+    // history only when this roadmap is embedded in the task description
+    // (not when referenced inside a timeline comment or with an explicit Tnnn).
+    if (!$explicit_task) {
+      $css = 'body:has(.phui-property-list-section .roadmap-frame[data-roadmap-own]) '
+        .'.phui-object-box:has(table.object-graph-table){display:none !important}'
+        .'html:not(.rm-history-ready):has(.phui-property-list-section .roadmap-frame[data-roadmap-own]) '
+        .'.phui-timeline-shell:has(.phui-timeline-minor-event){display:none}'
         .'.rm-history-hidden{display:none !important}'
         .'.rm-history-shell{margin:6px 0}'
         .'.rm-history-toggle{display:inline-flex;align-items:center;gap:6px;margin-left:52px;padding:5px 11px;'
@@ -89,7 +84,7 @@ final class RoadmapRemarkupBlockRule
       'allowfullscreen' => 'allowfullscreen',
       'allow' => 'fullscreen',
     );
-    if ($is_own_roadmap) {
+    if (!$explicit_task) {
       $frame_attrs['data-roadmap-own'] = '1';
     }
     $out[] = phutil_tag('iframe', $frame_attrs);

@@ -42,7 +42,7 @@ final class RoadmapApplication extends PhabricatorApplication {
   public function getRoutes() {
     return array(
       '/roadmap/' => array(
-        'embed/(?P<id>[1-9]\d*)/' => 'RoadmapViewController',
+        'embed/(?P<id>0|[1-9]\d*)/' => 'RoadmapViewController',
         'asset/(?P<name>app\.js|app\.css)' => 'RoadmapAssetController',
         'api/(?P<id>[1-9]\d*)/' => 'RoadmapAPIController',
         'dialog/create/(?:form/(?P<formKey>[^/]+)/)?' => 'RoadmapCreateDialogController',
