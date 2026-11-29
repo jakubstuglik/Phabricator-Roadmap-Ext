@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-29
+
+### Added
+- **Explicit Drag-Drop Placeholder Indicators & Subtask Target Arrow:** While dragging a tile, the drop placeholder now clearly distinguishes **subtask drops** (top-left anchor dot + `Subtask of Tnnn` micro-label + curved SVG arrow from the placeholder into the bottom-middle of the highlighted target parent tile, routing cleanly through the left indentation gutter when siblings sit in between) from **top-level release drops** (top-left concentric double circle `◉` + `Top level · <release>` micro-label). Indicator, arrow, and parent highlight automatically match the placeholder border color (blue normally, crimson on backward-dependency warnings).
+
+### Changed
+- **Snappier card highlight flash:** Shortened the `.rm-flash` focus/drop highlight blink from 3 slow pulses (`2.1s`) to 2 crisp pulses (`0.9s`).
+
 ## [1.2.0] - 2026-11-29
 
 ### Added

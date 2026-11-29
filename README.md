@@ -18,7 +18,7 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 - **Hover blast-radius spotlight, Compact density & keyboard shortcuts:** Hover any card to spotlight its connected dependency neighborhood (ancestors, descendants, and wires), press **`W`** for **Workload**, press **`C`** (or click **Compact**) for a high-density executive view, and press **`?`** to view keyboard shortcuts (`/` search, `W` workload, `C` compact, `Esc` clear/close, `Right-click / Ctrl / Esc` cancel drag).
 - **Clean first-load defaults:** Fresh loads start in **First level** (same-release subtasks folded), past releases folded into 40px vertical rails, and **Open only** enabled across every release band.
 - **Nesting, chains & dependency arrows:** Same-release subtasks nest under their parent with a jump-to-parent `↑` button; cross-release ancestors and children show as clickable breadcrumb chains and smooth curved arrows drawn between adjacent open bands (plus always-visible crimson arcs for backward dependencies).
-- **Drag-and-drop planning:** Drag cards onto another task tile to reparent as a subtask (shown with an indented placeholder and nesting guide line), or between tiles / into an open release band to place at the top level under the roadmap root. A cursor-following hint reminds you that **Right-click, Ctrl, or Esc** cancels the drag (and turns crimson with a warning if the drop would create a backward dependency). External parent edges outside the current roadmap are preserved.
+- **Drag-and-drop planning:** Drag cards onto another task tile to reparent as a subtask (shown with an indented placeholder, `Subtask of Tnnn` indicator, a highlight ring on the target parent, and a curved arrow from the placeholder into the parent tile — routing cleanly through the left gutter past any existing siblings), or between tiles / into an open release band to place at the top level under the roadmap root (marked with a concentric `◉ Top level · <release>` indicator). A cursor-following hint reminds you that **Right-click, Ctrl, or Esc** cancels the drag (and turns crimson with a warning — along with the placeholder, arrow, and parent ring — if the drop would create a backward dependency). External parent edges outside the current roadmap are preserved.
 - **Context-scoped menus & native Phabricator dialogs:**
   - **Task tile menu:** Set release (inline, no reload), Edit task (own window, reloads with folds intact), Set Fibonacci days (for that task), Add subtask (Phabricator's full native Create Task dialog with parent & release pre-filled), Close, Close as duplicate, Open.
   - **Release band menu:** Set Fibonacci days (for that release's capacity) and Add task (Phabricator's full native Create Task dialog with the roadmap root as parent & that release pre-filled).
@@ -272,7 +272,7 @@ python tests/run.py
 Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
 
 ```powershell
-python scripts/package.py --version 1.2.0
+python scripts/package.py --version 1.2.1
 ```
 
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).

@@ -827,6 +827,48 @@ def run_standalone_tests(browser):
         f"Dragging task into a release creating a backward dependency must warn in placeholder and hint (got {guardrail})",
     )
 
+    # Drag placeholder indicators: top-level concentric circle + label vs subtask anchor dot + SVG arrow + parent highlight
+    drop_visuals = page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="12"]');
+        const target = document.querySelector('.rm-card[data-id="11"]');
+        const col2120 = document.querySelector('.rm-col[data-release="2.120"]');
+        const stack = col2120.querySelector('.rm-cards');
+        const tr = target.getBoundingClientRect();
+        const sr = stack.getBoundingClientRect();
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 500, clientY: 200 }));
+
+        // Hover over target card T11 -> subtask drop
+        target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: tr.left + 30, clientY: tr.top + 20 }));
+        const subGlyph = !!document.querySelector('.rm-placeholder .rm-ph-sub');
+        const subLabel = (document.querySelector('.rm-placeholder .rm-ph-label') || {}).textContent || '';
+        const wireParent = (document.querySelector('#rm-drop-wire path.rm-drop-path') || { getAttribute: () => '' }).getAttribute('data-parent');
+        const parentRing = target.classList.contains('rm-drop-parent');
+
+        // Hover over stack open space -> top-level drop
+        stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 10, clientY: sr.bottom - 5 }));
+        const rootGlyph = !!document.querySelector('.rm-placeholder .rm-ph-root');
+        const rootLabel = (document.querySelector('.rm-placeholder .rm-ph-label') || {}).textContent || '';
+        const wireCleared = !document.querySelector('#rm-drop-wire');
+        const ringCleared = !target.classList.contains('rm-drop-parent');
+
+        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        return { subGlyph, subLabel, wireParent, parentRing, rootGlyph, rootLabel, wireCleared, ringCleared };
+    }"""
+    )
+    t_assert(
+        drop_visuals["subGlyph"]
+        and "Subtask of T11" in drop_visuals["subLabel"]
+        and drop_visuals["wireParent"] == "11"
+        and drop_visuals["parentRing"]
+        and drop_visuals["rootGlyph"]
+        and "Top level" in drop_visuals["rootLabel"]
+        and drop_visuals["wireCleared"]
+        and drop_visuals["ringCleared"],
+        f"Drag placeholder must show subtask arrow/parent highlight vs top-level indicator and clear cleanly (got {drop_visuals})",
+    )
+
     # Compact density mode & ? shortcut popover & + Add task footer button
     page.locator("#rm-compact").click()
     page.wait_for_timeout(100)
