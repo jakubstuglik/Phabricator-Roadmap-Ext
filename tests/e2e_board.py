@@ -499,6 +499,89 @@ def run_standalone_tests(browser):
         and cancel_check["formsAfterCtrl"] == 0,
         f"Ctrl while dragging must cancel cleanly without submitting (got {cancel_check})",
     )
+
+    # 3j. Dropping a tile under a folded parent unfolds all the way to the dropped tile,
+    #     first subtask has a 12px gap below its parent (not glued),
+    #     and clicking a breadcrumb to a closed task disables Open-only, unfolds, scrolls, and flashes it.
+    data_3j = sample_fixture_data(editable=True)
+    # Make T12 (2.130, open) have cross-release parent T10 (2.120, closed) and cross-release child T13 (2.110, closed)
+    for t in data_3j["tasks"]:
+        if t["id"] == 10:
+            t["subtaskIds"] = [11, 12]
+        elif t["id"] == 12:
+            t["parentIds"] = [10]
+            t["subtaskIds"] = [13]
+        elif t["id"] == 13:
+            t["parentIds"] = [12]
+    page.reload()
+    page.set_content(build_fixture_html(data_3j, editable=True))
+    page.wait_for_timeout(150)
+    install_edit_hooks()
+
+    # 3j-1: Clicking breadcrumb T10 (closed, in 2.120 with Open only active) from T12 switches 2.120 to Show all & flashes T10
+    t_assert(
+        page.locator('.rm-card[data-id="10"]').count() == 0,
+        "Closed T10 starts hidden in 2.120 under Open-only filter",
+    )
+    page.locator('.rm-card[data-id="12"] .rm-crumb button', has_text="T10").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-card[data-id="10"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-col-head button.rm-text').text_content() == "Open only"
+        and "rm-flash" in (page.locator('.rm-card[data-id="10"]').get_attribute("class") or ""),
+        "Clicking breadcrumb to closed T10 must switch 2.120 to Show all, show T10, and flash it",
+    )
+
+    # 3j-2: Clicking breadcrumb T13 (closed, in FOLDED past release 2.110 with Open only active) unfolds 2.110, shows T13, and flashes it
+    page.locator('.rm-card[data-id="12"] .rm-crumb button', has_text="T13").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-card[data-id="13"]').count() == 1
+        and page.locator('.rm-col[data-release="2.110"].is-folded').count() == 0
+        and page.locator('.rm-col[data-release="2.110"] .rm-col-head button.rm-text').text_content() == "Open only"
+        and "rm-flash" in (page.locator('.rm-card[data-id="13"]').get_attribute("class") or ""),
+        "Clicking breadcrumb to closed T13 in folded 2.110 must unfold 2.110, switch to Show all, show T13, and flash it",
+    )
+
+    # 3j-3: Drag T12 onto FOLDED T10 -> T10 must unfold all the way to T12, and first subtask must have gap below parent
+    t_assert(
+        page.locator('.rm-nest[data-fold="task:10"].is-closed').count() == 1,
+        "T10 starts folded before dropping T12 under it",
+    )
+    page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="12"]');
+        const dst = document.querySelector('.rm-card[data-id="10"]');
+        const r = dst.getBoundingClientRect();
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 500, clientY: 200 }));
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 20, clientY: r.top + 20 }));
+        dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }"""
+    )
+    page.wait_for_timeout(150)
+    gap_check = page.evaluate(
+        """() => {
+        const parent = document.querySelector('.rm-card[data-id="10"]');
+        const nest = document.querySelector('.rm-nest[data-fold="task:10"]');
+        const firstKid = nest ? nest.querySelector('.rm-card') : null;
+        const dropped = document.querySelector('.rm-nest[data-fold="task:10"] .rm-card[data-id="12"]');
+        return {
+            nestClosed: nest ? nest.classList.contains('is-closed') : true,
+            droppedInNest: !!dropped,
+            droppedFlash: dropped ? dropped.classList.contains('rm-flash') : false,
+            gap: (parent && firstKid) ? Math.round(firstKid.getBoundingClientRect().top - parent.getBoundingClientRect().bottom) : -1
+        };
+    }"""
+    )
+    t_assert(
+        not gap_check["nestClosed"] and gap_check["droppedInNest"] and gap_check["droppedFlash"],
+        f"Dropping T12 under folded T10 must unfold T10 all the way to T12 and flash it (got {gap_check})",
+    )
+    t_assert(
+        gap_check["gap"] >= 10,
+        f"First subtask tile must have a visible gap below its parent tile, not glued (got {gap_check})",
+    )
     ctx.close()
 
 
