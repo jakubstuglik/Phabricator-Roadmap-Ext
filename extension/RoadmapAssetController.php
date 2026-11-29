@@ -13,6 +13,7 @@ final class RoadmapAssetController extends PhabricatorController {
     }
     return id(new AphrontFileResponse())
       ->setMimeType($map[$name][1])
+      ->setCacheDurationInSeconds(86400 * 30)
       ->setContent(file_get_contents($map[$name][0]));
   }
 

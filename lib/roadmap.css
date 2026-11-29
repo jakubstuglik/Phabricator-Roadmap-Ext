@@ -512,5 +512,87 @@ button, input { font: inherit; color: inherit; }
   z-index: 30;
 }
 
+.rm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 23, 42, .42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.rm-modal {
+  width: 100%;
+  max-width: 420px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, .22);
+  padding: 18px 20px 16px;
+}
+.rm-modal h2 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rm-modal-field {
+  margin-bottom: 12px;
+}
+.rm-modal-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.rm-modal-field input,
+.rm-modal-field select {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 10px;
+  outline: none;
+}
+.rm-modal-field input:focus,
+.rm-modal-field select:focus {
+  border-color: var(--open);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, .18);
+}
+.rm-modal-error {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--hot);
+}
+.rm-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.rm-modal-actions button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 8px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.rm-modal-actions button:hover {
+  background: #f3f4f6;
+}
+.rm-modal-actions button.rm-btn-primary {
+  background: #1d4e89;
+  border-color: #1d4e89;
+  color: #fff;
+}
+.rm-modal-actions button.rm-btn-primary:hover {
+  background: #163d6b;
+}
+
 .rm-app:-webkit-full-screen,
 .rm-app:fullscreen { background: var(--bg); overflow: auto; }

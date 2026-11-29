@@ -27,7 +27,7 @@ $params_path = !empty($opts['params'])
   : dirname(__FILE__).'/../params.json';
 $params = roadmap_params($params_path);
 $base = rtrim($params['address'], '/');
-$api = $base.'/';
+$api = !empty($opts['api']) ? rtrim($opts['api'], '/').'/' : $base.'/';
 $token = $params['token'];
 $task = isset($opts['task']) ? $opts['task'] : null;
 $out = isset($opts['out']) ? $opts['out'] : null;
@@ -90,6 +90,35 @@ function roadmap_aux_number($aux, $needle, $exact = null) {
   return null;
 }
 
+function roadmap_priority_value($priority) {
+  if (is_numeric($priority)) {
+    return (int)$priority;
+  }
+  $name = strtolower(trim((string)$priority));
+  if ($name === '') {
+    return 50;
+  }
+  if (strpos($name, 'unbreak') !== false) {
+    return 100;
+  }
+  if (strpos($name, 'triage') !== false) {
+    return 90;
+  }
+  if (strpos($name, 'high') !== false) {
+    return 80;
+  }
+  if (strpos($name, 'normal') !== false) {
+    return 50;
+  }
+  if (strpos($name, 'low') !== false) {
+    return 25;
+  }
+  if (strpos($name, 'wish') !== false) {
+    return 0;
+  }
+  return 50;
+}
+
 function roadmap_cli_options($argv) {
   $opts = array();
   $count = count($argv);
@@ -116,12 +145,15 @@ function roadmap_cli_options($argv) {
 }
 
 final class RoadmapConduit {
+  const MAX_NODES = 500;
+
   private $api;
   private $token;
   private $base;
   private $tasks = array();
   private $projects = array();
   private $users = array();
+  private $capacityFieldKey = 'custom.roadmap.capacity';
 
   public function __construct($api, $token, $base) {
     $this->api = rtrim($api, '/').'/';
@@ -141,12 +173,47 @@ final class RoadmapConduit {
     if (!$root) {
       throw new Exception("Task T{$id} was not returned by maniphest.query.");
     }
-    return $this->nodeFor($root, array(), 0, 6);
+    $frontier = array($root['phid']);
+    $visited = array($root['phid'] => true);
+    while ($frontier && count($this->tasks) < self::MAX_NODES) {
+      $missing = array();
+      foreach ($frontier as $phid) {
+        if (empty($this->tasks[$phid])) {
+          continue;
+        }
+        $child_phids = isset($this->tasks[$phid]['dependsOnTaskPHIDs'])
+          ? $this->tasks[$phid]['dependsOnTaskPHIDs']
+          : array();
+        foreach ($child_phids as $child_phid) {
+          if ($child_phid && empty($visited[$child_phid]) && empty($missing[$child_phid])) {
+            $missing[$child_phid] = $child_phid;
+          }
+        }
+      }
+      if (!$missing) {
+        break;
+      }
+      $budget = self::MAX_NODES - count($this->tasks);
+      if (count($missing) > $budget) {
+        $missing = array_slice($missing, 0, $budget, true);
+      }
+      $this->fetchTasksByPhids(array_values($missing));
+      $next = array();
+      foreach ($missing as $child_phid) {
+        $visited[$child_phid] = true;
+        if (isset($this->tasks[$child_phid])) {
+          $next[] = $child_phid;
+        }
+      }
+      $frontier = $next;
+    }
   }
 
   public function model($root_id, $public_base, $token, $editable = false) {
     $this->rememberLocked();
     $parents = array();
+    $project_phids = array();
+    $owner_phids = array();
     foreach ($this->tasks as $task) {
       $child_phids = isset($task['dependsOnTaskPHIDs']) ? $task['dependsOnTaskPHIDs'] : array();
       foreach ($child_phids as $child_phid) {
@@ -155,16 +222,18 @@ final class RoadmapConduit {
         }
         $parents[$child_phid][] = $task['phid'];
       }
-    }
-    $project_phids = array();
-    foreach ($this->tasks as $task) {
       if (!empty($task['projectPHIDs'])) {
         foreach ($task['projectPHIDs'] as $project_phid) {
-          $project_phids[] = $project_phid;
+          $project_phids[$project_phid] = $project_phid;
         }
       }
+      if (!empty($task['ownerPHID'])) {
+        $owner_phids[$task['ownerPHID']] = $task['ownerPHID'];
+      }
     }
-    $this->fetchProjects($project_phids);
+    $this->fetchProjects(array_values($project_phids));
+    $this->fetchUsers(array_values($owner_phids));
+
     $pattern = roadmap_default_release_pattern();
     $days_field = null;
     foreach ($this->tasks as $task) {
@@ -174,12 +243,14 @@ final class RoadmapConduit {
         break;
       }
     }
-    $releases = array();
+
+    $releases = $this->fetchReleaseProjects($pattern);
     foreach ($this->projects as $phid => $name) {
-      if ($name && roadmap_is_release_name($name, $pattern)) {
-        $releases[$name] = array('name' => $name, 'phid' => $phid);
+      if ($name && roadmap_is_release_name($name, $pattern) && empty($releases[$name])) {
+        $releases[$name] = array('name' => $name, 'phid' => $phid, 'capacity' => null);
       }
     }
+
     $records = array();
     foreach ($this->tasks as $task) {
       $rels = array();
@@ -203,13 +274,9 @@ final class RoadmapConduit {
           }
         }
       }
-      $owner = null;
-      if (!empty($task['ownerPHID'])) {
-        $this->fetchUsers(array($task['ownerPHID']));
-        if (isset($this->users[$task['ownerPHID']])) {
-          $owner = $this->users[$task['ownerPHID']];
-        }
-      }
+      $owner = (!empty($task['ownerPHID']) && isset($this->users[$task['ownerPHID']]))
+        ? $this->users[$task['ownerPHID']]
+        : null;
       $sub_ids = array();
       $child_phids = isset($task['dependsOnTaskPHIDs']) ? $task['dependsOnTaskPHIDs'] : array();
       foreach ($child_phids as $child_phid) {
@@ -225,18 +292,20 @@ final class RoadmapConduit {
           }
         }
       }
+      $is_locked = !empty($task['locked']);
+      $priority_name = isset($task['priority']) ? $task['priority'] : null;
       $records[] = array(
         'id' => (int)$task['id'],
         'phid' => $task['phid'],
         'monogram' => 'T'.$task['id'],
-        'title' => !empty($task['locked']) ? 'LOCKED' : $task['title'],
-        'locked' => !empty($task['locked']),
+        'title' => $is_locked ? 'LOCKED' : $task['title'],
+        'locked' => $is_locked,
         'status' => $task['status'],
         'statusName' => $task['statusName'],
         'closed' => !empty($task['isClosed']),
         'owner' => $owner,
-        'priority' => isset($task['priority']) ? $task['priority'] : null,
-        'priorityValue' => 0,
+        'priority' => $priority_name,
+        'priorityValue' => $is_locked ? 0 : roadmap_priority_value($priority_name),
         'points' => isset($task['points']) ? $task['points'] : null,
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
@@ -253,98 +322,107 @@ final class RoadmapConduit {
         'isRoot' => ((int)$task['id'] === (int)$root_id),
       );
     }
+    $days_conduit_field = $this->discoverDaysConduitKey($days_field);
     return array(
       'mode' => 'standalone',
       'rootId' => (int)$root_id,
-
       'api' => null,
       'csrf' => null,
       'conduit' => $editable ? array(
         'endpoint' => rtrim($public_base, '/'),
         'token' => $token,
+        'capacityField' => $this->capacityFieldKey,
+        'daysField' => $days_conduit_field,
       ) : null,
+      'daysLabel' => $days_field ? $days_field : 'Fibonacci days',
       'releases' => array_values($releases),
       'tasks' => $records,
     );
   }
 
-  private function nodeFor($task, $seen, $depth, $max_depth) {
-    $phid = $task['phid'];
-    $seen[$phid] = true;
-    $children = array();
-    if ($depth < $max_depth) {
-      $child_phids = isset($task['dependsOnTaskPHIDs'])
-        ? $task['dependsOnTaskPHIDs']
-        : array();
-      $missing = array();
-      foreach ($child_phids as $child_phid) {
-        if (!isset($this->tasks[$child_phid])) {
-          $missing[] = $child_phid;
-        }
+  private function discoverDaysConduitKey($days_field) {
+    if ($days_field) {
+      if (strpos($days_field, 'custom.') === 0) {
+        return $days_field;
       }
-      if ($missing) {
-        $this->fetchTasksByPhids($missing);
+      if (strpos($days_field, 'std:maniphest:') === 0) {
+        return 'custom.'.substr($days_field, strlen('std:maniphest:'));
       }
-      foreach ($child_phids as $child_phid) {
-        if (isset($seen[$child_phid]) || empty($this->tasks[$child_phid])) {
+      return 'custom.'.$days_field;
+    }
+    foreach ($this->tasks as $task) {
+      if (empty($task['auxiliary']) || !is_array($task['auxiliary'])) {
+        continue;
+      }
+      foreach ($task['auxiliary'] as $key => $val) {
+        if (stripos($key, 'fibonacci') === false) {
           continue;
         }
-        $children[] = $this->nodeFor(
-          $this->tasks[$child_phid],
-          $seen,
-          $depth + 1,
-          $max_depth);
+        if (strpos($key, 'std:maniphest:') === 0) {
+          return 'custom.'.substr($key, strlen('std:maniphest:'));
+        }
+        if (strpos($key, 'custom.') === 0) {
+          return $key;
+        }
+        return 'custom.'.$key;
       }
     }
+    return 'custom.roadmap.fibonacci';
+  }
 
-    $this->fetchProjects(isset($task['projectPHIDs']) ? $task['projectPHIDs'] : array());
+  private function fetchReleaseProjects($pattern) {
     $releases = array();
-    if (!empty($task['projectPHIDs'])) {
-      foreach ($task['projectPHIDs'] as $project_phid) {
-        if (empty($this->projects[$project_phid])) {
-          continue;
+    $after = null;
+    $pages = 0;
+    try {
+      while ($pages < 10) {
+        $pages++;
+        $params = array('limit' => 100);
+        if ($after !== null) {
+          $params['after'] = $after;
         }
-        $name = $this->projects[$project_phid];
-        if (roadmap_is_release_name($name)) {
-          $releases[] = $name;
+        $result = $this->call('project.search', $params);
+        if (!is_array($result) || empty($result['data']) || !is_array($result['data'])) {
+          break;
+        }
+        foreach ($result['data'] as $proj) {
+          if (!is_array($proj) || empty($proj['phid']) || empty($proj['fields']['name'])) {
+            continue;
+          }
+          $name = (string)$proj['fields']['name'];
+          $this->projects[$proj['phid']] = $name;
+          if (!roadmap_is_release_name($name, $pattern)) {
+            continue;
+          }
+          $cap = null;
+          foreach ($proj['fields'] as $fkey => $fval) {
+            if (stripos($fkey, 'capacity') === false && stripos($fkey, 'fibonacci') === false) {
+              continue;
+            }
+            if (strpos($fkey, 'custom.') === 0) {
+              $this->capacityFieldKey = $fkey;
+            }
+            if (is_numeric($fval) && (int)$fval > 0) {
+              $cap = (int)$fval;
+              break;
+            }
+          }
+          $releases[$name] = array(
+            'name' => $name,
+            'phid' => $proj['phid'],
+            'capacity' => $cap,
+          );
+        }
+        $cursor = isset($result['cursor']) && is_array($result['cursor']) ? $result['cursor'] : array();
+        $after = !empty($cursor['after']) ? $cursor['after'] : null;
+        if (!$after) {
+          break;
         }
       }
+    } catch (Exception $ex) {
+      // Fallback: keep whatever release projects were discovered from task projectPHIDs.
     }
-    sort($releases, SORT_NATURAL);
-
-    $owner = null;
-    if (!empty($task['ownerPHID'])) {
-      $this->fetchUsers(array($task['ownerPHID']));
-      if (isset($this->users[$task['ownerPHID']])) {
-        $owner = $this->users[$task['ownerPHID']];
-      }
-    }
-
-    $due = null;
-    if (!empty($task['auxiliary']) && is_array($task['auxiliary'])) {
-      foreach ($task['auxiliary'] as $key => $value) {
-        if (strpos($key, 'deadline') === false) {
-          continue;
-        }
-        if (is_numeric($value) && (int)$value > 0) {
-          $due = (int)$value;
-        }
-      }
-    }
-
-    $id = (int)$task['id'];
-    return array(
-      'monogram' => 'T'.$id,
-      'title' => $task['title'],
-      'uri' => $this->base.'/T'.$id,
-      'status' => $task['status'],
-      'statusName' => $task['statusName'],
-      'closed' => !empty($task['isClosed']),
-      'owner' => $owner,
-      'due' => $due,
-      'releases' => $releases,
-      'children' => $children,
-    );
+    return $releases;
   }
 
   private function rememberLocked() {
@@ -491,7 +569,6 @@ final class RoadmapConduit {
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, array('Host: phabricator.localtest.me'));
     $raw = curl_exec($ch);
     if ($raw === false) {
       throw new Exception('Conduit '.$method.' failed: '.curl_error($ch));

@@ -1,0 +1,292 @@
+<?php
+/**
+ * Live Phabricator integration tests (PHP 5.6, inside container).
+ * Creates temporary tasks and cleans up edges/statuses afterward.
+ */
+
+error_reporting(E_ALL);
+ini_set('display_errors', '1');
+
+require_once '/srv/phabricator/scripts/init/init-script.php';
+
+$GLOBALS['test_passed'] = 0;
+$GLOBALS['test_failed'] = 0;
+
+function t_assert($cond, $msg) {
+  if ($cond) {
+    $GLOBALS['test_passed']++;
+  } else {
+    $GLOBALS['test_failed']++;
+    echo "  FAIL: {$msg}\n";
+  }
+}
+
+function t_eq($actual, $expected, $msg) {
+  if ($actual === $expected) {
+    $GLOBALS['test_passed']++;
+  } else {
+    $GLOBALS['test_failed']++;
+    echo "  FAIL: {$msg} (expected ".var_export($expected, true).", got ".var_export($actual, true).")\n";
+  }
+}
+
+function make_temp_task(PhabricatorUser $actor, $title, $desc = '') {
+  $task = ManiphestTask::initializeNewTask($actor);
+  id(new ManiphestTransactionEditor())
+    ->setActor($actor)
+    ->setContentSource(PhabricatorContentSource::newForSource(
+      PhabricatorConsoleContentSource::SOURCECONST))
+    ->setContinueOnNoEffect(true)
+    ->setContinueOnMissingFields(true)
+    ->applyTransactions($task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskTitleTransaction::TRANSACTIONTYPE)
+        ->setNewValue($title),
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskDescriptionTransaction::TRANSACTIONTYPE)
+        ->setNewValue($desc),
+    ));
+  return $task;
+}
+
+function add_parent_edge(PhabricatorUser $actor, ManiphestTask $child, ManiphestTask $parent) {
+  id(new ManiphestTransactionEditor())
+    ->setActor($actor)
+    ->setContentSource(PhabricatorContentSource::newForSource(
+      PhabricatorConsoleContentSource::SOURCECONST))
+    ->setContinueOnNoEffect(true)
+    ->setContinueOnMissingFields(true)
+    ->applyTransactions($child, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+        ->setMetadataValue('edge:type', ManiphestTaskDependedOnByTaskEdgeType::EDGECONST)
+        ->setNewValue(array('+' => array($parent->getPHID() => $parent->getPHID()))),
+    ));
+}
+
+function get_parent_phids(ManiphestTask $task) {
+  $type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
+  $edges = id(new PhabricatorEdgeQuery())
+    ->withSourcePHIDs(array($task->getPHID()))
+    ->withEdgeTypes(array($type));
+  $edges->execute();
+  return $edges->getDestinationPHIDs(array($task->getPHID()), array($type));
+}
+
+function destroy_tasks(array $tasks) {
+  $engine = new PhabricatorDestructionEngine();
+  foreach (array_reverse($tasks) as $t) {
+    if (!$t) {
+      continue;
+    }
+    try {
+      $fresh = $t->reload();
+      if ($fresh) {
+        $engine->destroyObject($fresh);
+      }
+    } catch (Exception $ex) {
+      echo "  CLEANUP WARN on T{$t->getID()}: ".$ex->getMessage()."\n";
+      $conn = $t->establishConnection('w');
+      while ($conn->isInsideTransaction()) {
+        $conn->killTransaction();
+      }
+    }
+  }
+}
+
+echo "=== Phabricator Integration Tests ===\n";
+
+$actor = id(new PhabricatorUser())->loadOneWhere('username = %s', 'admin');
+if (!$actor) {
+  echo "FAIL: admin user not found.\n";
+  exit(1);
+}
+
+$cleanup = array();
+try {
+  // ------------------------------------------------------------------
+  // Test 1: RoadmapGraph::create with anchor_id = null attaches to root
+  // ------------------------------------------------------------------
+  $root = make_temp_task($actor, '[TEST] Root roadmap', "RoadmapPhabricatorRender\n");
+  $cleanup[] = $root;
+
+  $graph = RoadmapGraph::create($actor, $root->getID(), '[TEST] Band-created child', null, '2.120', 3);
+  $found = null;
+  foreach ($graph['tasks'] as $row) {
+    if ($row['title'] === '[TEST] Band-created child') {
+      $found = $row;
+      break;
+    }
+  }
+  $created_task = id(new ManiphestTask())->loadOneWhere('title = %s', '[TEST] Band-created child');
+  if ($created_task) {
+    $cleanup[] = $created_task;
+  }
+  t_assert($found !== null, 'create() with null anchor must attach child to root and appear in loaded graph');
+  if ($found) {
+    t_assert(in_array((int)$root->getID(), $found['parentIds']), 'band-created child has root in parentIds');
+    t_eq($found['fibonacci'], 3, 'band-created child keeps fibonacci value');
+  }
+
+  // ------------------------------------------------------------------
+  // Test 2: RoadmapGraph::place preserves external parents outside roadmap
+  // ------------------------------------------------------------------
+  $ext_parent = make_temp_task($actor, '[TEST] External epic');
+  $cleanup[] = $ext_parent;
+  $in_parent = make_temp_task($actor, '[TEST] In-roadmap parent');
+  $cleanup[] = $in_parent;
+  $shared_child = make_temp_task($actor, '[TEST] Shared child');
+  $cleanup[] = $shared_child;
+
+  add_parent_edge($actor, $in_parent, $root);
+  add_parent_edge($actor, $shared_child, $root);
+  add_parent_edge($actor, $shared_child, $ext_parent);
+
+  // Move shared_child under in_parent on this roadmap
+  RoadmapGraph::place($actor, $root->getID(), $shared_child->getID(), $in_parent->getID(), '2.130');
+
+  $parents_after = get_parent_phids($shared_child);
+  t_assert(
+    in_array($in_parent->getPHID(), $parents_after),
+    'place() attaches task to new in-roadmap parent');
+  t_assert(
+    !in_array($root->getPHID(), $parents_after),
+    'place() removes previous in-roadmap parent');
+  t_assert(
+    in_array($ext_parent->getPHID(), $parents_after),
+    'place() MUST preserve external parent outside this roadmap');
+
+  // ------------------------------------------------------------------
+  // Test 3: Cycle detection works beyond 40 descendant nodes
+  // ------------------------------------------------------------------
+  $wide_parent = make_temp_task($actor, '[TEST] Wide parent');
+  $cleanup[] = $wide_parent;
+  add_parent_edge($actor, $wide_parent, $root);
+  // Create 42 direct children, then a grandchild under the 42nd child
+  $last_child = null;
+  for ($i = 1; $i <= 42; $i++) {
+    $c = make_temp_task($actor, '[TEST] Wide child '.$i);
+    $cleanup[] = $c;
+    add_parent_edge($actor, $c, $wide_parent);
+    $last_child = $c;
+  }
+  $deep_child = make_temp_task($actor, '[TEST] Deep grandchild');
+  $cleanup[] = $deep_child;
+  add_parent_edge($actor, $deep_child, $last_child);
+
+  $threw = false;
+  try {
+    RoadmapGraph::place($actor, $root->getID(), $wide_parent->getID(), $deep_child->getID(), null);
+  } catch (Exception $ex) {
+    $threw = true;
+  }
+  t_assert($threw, 'place() must reject cycle even when subtree has >40 nodes');
+
+  // ------------------------------------------------------------------
+  // Test 4: bin/roadmap.php standalone export parity (priorityValue, capacity, releases)
+  // ------------------------------------------------------------------
+  $token = '';
+  if (is_file('/opt/roadmap-out/api-token.txt')) {
+    $token = trim(file_get_contents('/opt/roadmap-out/api-token.txt'));
+  }
+  if ($token === '' && is_file('/opt/roadmap-params.json')) {
+    $params_data = json_decode(file_get_contents('/opt/roadmap-params.json'), true);
+    if (is_array($params_data) && !empty($params_data['token'])) {
+      $token = $params_data['token'];
+    }
+  }
+  if ($token !== '' && is_file('/opt/roadmap-out/root-task.txt')) {
+    $demo_root = trim(file_get_contents('/opt/roadmap-out/root-task.txt'));
+    $tmp_html = '/opt/roadmap-out/test-standalone.html';
+    @unlink($tmp_html);
+    $in_container_params = '/tmp/test-roadmap-params.json';
+    file_put_contents($in_container_params, json_encode(array(
+      'address' => 'http://phabricator.localtest.me/',
+      'token' => $token,
+    )));
+    $cmd = 'php /opt/roadmap-bin/roadmap.php --task '.escapeshellarg($demo_root)
+      .' --out '.escapeshellarg($tmp_html)
+      .' --params '.escapeshellarg($in_container_params).' 2>&1';
+    $out_lines = array();
+    $rc = 0;
+    exec($cmd, $out_lines, $rc);
+    t_assert($rc === 0 && is_file($tmp_html), 'bin/roadmap.php succeeds against container Phabricator (rc='.$rc.' out='.implode(' ', $out_lines).')');
+    if ($rc === 0 && is_file($tmp_html)) {
+      $html = file_get_contents($tmp_html);
+      $marker = '<script type="application/json" id="roadmap-data">';
+      $start = strpos($html, $marker);
+      $end = ($start !== false) ? strpos($html, '</script>', $start + strlen($marker)) : false;
+      t_assert($start !== false && $end !== false, 'standalone HTML embeds roadmap-data JSON');
+      if ($start !== false && $end !== false) {
+        $raw_json = substr($html, $start + strlen($marker), $end - $start - strlen($marker));
+        $data = json_decode(str_replace('\\u003c', '<', $raw_json), true);
+        t_assert(is_array($data), 'standalone JSON parses cleanly');
+        $has_nonzero_priority = false;
+        foreach ($data['tasks'] as $t) {
+          if (!empty($t['priorityValue']) && (int)$t['priorityValue'] > 0) {
+            $has_nonzero_priority = true;
+            break;
+          }
+        }
+        t_assert($has_nonzero_priority, 'bin/roadmap.php exports real non-zero priorityValue');
+
+        $has_capacity = false;
+        foreach ($data['releases'] as $rel) {
+          if (!empty($rel['capacity']) && (int)$rel['capacity'] > 0) {
+            $has_capacity = true;
+            break;
+          }
+        }
+        t_assert($has_capacity, 'bin/roadmap.php exports release capacity values');
+        t_assert($data['conduit'] === null, 'view-only standalone HTML has null conduit');
+        t_assert(strpos($html, $token) === false, 'view-only standalone HTML does not leak token');
+      }
+      @unlink($tmp_html);
+    }
+    @unlink($in_container_params);
+  }
+
+  // ------------------------------------------------------------------
+  // Test 5: Locked task resolution via PhabricatorHandleQuery / RoadmapGraph::load
+  // ------------------------------------------------------------------
+  $secret_task = make_temp_task($actor, '[TEST] Secret child');
+  $cleanup[] = $secret_task;
+  // Make root viewable by logged-in users and secret_task restricted to admin only
+  id(new ManiphestTransactionEditor())
+    ->setActor($actor)
+    ->setContentSource(PhabricatorContentSource::newForSource(
+      PhabricatorConsoleContentSource::SOURCECONST))
+    ->setContinueOnNoEffect(true)
+    ->setContinueOnMissingFields(true)
+    ->applyTransactions($secret_task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(PhabricatorTransactions::TYPE_VIEW_POLICY)
+        ->setNewValue($actor->getPHID()),
+    ));
+  add_parent_edge($actor, $secret_task, $root);
+
+  // Use a non-admin regular user object (with dummy PHID) as viewer
+  $other_user = id(new PhabricatorUser())
+    ->setUsername('roadmap_test_viewer')
+    ->setPHID('PHID-USER-roadmaptestviewer00000');
+  $other_graph = RoadmapGraph::load($other_user, $root->getID());
+  t_assert($other_graph !== null, 'non-admin viewer can load root roadmap');
+  if ($other_graph) {
+    $locked_row = null;
+    foreach ($other_graph['tasks'] as $row) {
+      if ((int)$row['id'] === (int)$secret_task->getID()) {
+        $locked_row = $row;
+        break;
+      }
+    }
+    t_assert($locked_row !== null && !empty($locked_row['locked']), 'unprivileged viewer sees LOCKED placeholder via PhabricatorHandleQuery');
+    if ($locked_row) {
+      t_eq($locked_row['title'], 'LOCKED', 'locked tile hides real title');
+    }
+  }
+} finally {
+  destroy_tasks($cleanup);
+}
+
+echo "\nPhabricator Integration Summary: {$GLOBALS['test_passed']} passed, {$GLOBALS['test_failed']} failed.\n";
+exit($GLOBALS['test_failed'] > 0 ? 1 : 0);

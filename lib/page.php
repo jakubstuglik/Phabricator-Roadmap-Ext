@@ -18,8 +18,13 @@ function roadmap_board_html($json, $inline, $editable = false) {
     $style = '<style>'.file_get_contents($css_path).'</style>';
     $script = '<script>'.roadmap_js_source($editable).'</script>';
   } else {
-    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v=37">';
-    $script = '<script src="/roadmap/asset/app.js?v=37"></script>';
+    $css_v = is_file($css_path) ? (int)filemtime($css_path) : 1;
+    $js_v = is_file($js_path) ? (int)filemtime($js_path) : 1;
+    $style = '<link rel="stylesheet" href="/roadmap/asset/app.css?v='.$css_v.'">';
+    $script = '<script src="/roadmap/asset/app.js?v='.$js_v.'"></script>';
+  }
+  if (!is_string($json) || $json === '') {
+    $json = '{}';
   }
   $json = str_replace('<', '\\u003c', $json);
 

@@ -24,7 +24,7 @@ reseed_capacity($actor, $projects['2.170'], 8);
 
 $root = id(new ManiphestTask())->loadOneWhere('title = %s', 'Quality program');
 if (!$root) {
-  RoadmapGraph::create($actor, 1, 'Quality program', null, '2.120', null);
+  RoadmapGraph::create($actor, 0, 'Quality program', null, '2.120', null);
   $root = id(new ManiphestTask())->loadOneWhere('title = %s', 'Quality program');
 }
 reseed_body($actor, $root, <<<'EOT'

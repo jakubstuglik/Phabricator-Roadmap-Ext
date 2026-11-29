@@ -2,7 +2,15 @@
 
 final class RoadmapGraph {
 
-  public static function load(PhabricatorUser $viewer, $task_id) {
+  const MAX_GRAPH_NODES = 500;
+  const MAX_CYCLE_NODES = 2000;
+
+  public static function load(
+    PhabricatorUser $viewer,
+    $task_id,
+    $pattern_override = null,
+    $days_override = null) {
+
     $root = id(new ManiphestTaskQuery())
       ->setViewer($viewer)
       ->withIDs(array((int)$task_id))
@@ -12,47 +20,63 @@ final class RoadmapGraph {
       return null;
     }
     self::triggerLib();
-    $pattern = roadmap_release_pattern_from_text($root->getDescription());
-    $days_field = function_exists('roadmap_days_field_from_text')
-      ? roadmap_days_field_from_text($root->getDescription())
-      : null;
+    $pattern = roadmap_release_pattern_ok($pattern_override)
+      ? $pattern_override
+      : roadmap_release_pattern_from_text($root->getDescription());
+    $days_field = roadmap_days_field_ok($days_override)
+      ? $days_override
+      : roadmap_days_field_from_text($root->getDescription());
 
+    // Frontier-batched BFS (1 edge query + 1 task query per depth level).
     $tasks = array($root->getPHID() => $root);
     $children = array();
-    $queue = array($root->getPHID());
-    $guard = 0;
-    while ($queue && $guard < 200) {
-      $guard++;
-      $phid = array_shift($queue);
-      $task = $tasks[$phid];
-      $edge_type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
+    $frontier = array($root->getPHID());
+    $edge_type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
+    $truncated = false;
+
+    while ($frontier) {
+      if (count($tasks) >= self::MAX_GRAPH_NODES) {
+        $truncated = true;
+        break;
+      }
       $edges = id(new PhabricatorEdgeQuery())
-        ->withSourcePHIDs(array($phid))
+        ->withSourcePHIDs($frontier)
         ->withEdgeTypes(array($edge_type));
       $edges->execute();
-      $child_phids = $edges->getDestinationPHIDs(array($phid), array($edge_type));
-      $children[$phid] = $child_phids;
-      if (!$child_phids) {
-        continue;
-      }
+
       $missing = array();
-      foreach ($child_phids as $child_phid) {
-        if (empty($tasks[$child_phid])) {
-          $missing[] = $child_phid;
+      foreach ($frontier as $phid) {
+        $child_phids = $edges->getDestinationPHIDs(array($phid), array($edge_type));
+        $children[$phid] = $child_phids;
+        foreach ($child_phids as $child_phid) {
+          if (empty($tasks[$child_phid]) && empty($missing[$child_phid])) {
+            $missing[$child_phid] = $child_phid;
+          }
         }
       }
+
       if (!$missing) {
-        continue;
+        break;
+      }
+      $budget = self::MAX_GRAPH_NODES - count($tasks);
+      if (count($missing) > $budget) {
+        $missing = array_slice($missing, 0, $budget, true);
+        $truncated = true;
       }
       $loaded = id(new ManiphestTaskQuery())
         ->setViewer($viewer)
-        ->withPHIDs($missing)
+        ->withPHIDs(array_values($missing))
         ->needProjectPHIDs(true)
         ->execute();
+      $next_frontier = array();
       foreach ($loaded as $child) {
-        $tasks[$child->getPHID()] = $child;
-        $queue[] = $child->getPHID();
+        $cphid = $child->getPHID();
+        if (empty($tasks[$cphid])) {
+          $tasks[$cphid] = $child;
+          $next_frontier[] = $cphid;
+        }
       }
+      $frontier = $next_frontier;
     }
 
     $parents = array();
@@ -73,7 +97,7 @@ final class RoadmapGraph {
         }
       }
     }
-    $locked = self::lockedIds(array_values($unresolved));
+    $locked = self::lockedIds($viewer, array_values($unresolved));
 
     $project_phids = array();
     foreach ($tasks as $task) {
@@ -101,6 +125,7 @@ final class RoadmapGraph {
       }
     }
 
+    $days_label = null;
     $records = array();
     foreach ($tasks as $phid => $task) {
       $releases = array();
@@ -128,7 +153,11 @@ final class RoadmapGraph {
           $parent_ids[] = (int)$tasks[$parent_phid]->getID();
         }
       }
-      $due = self::deadline($task);
+      $custom = self::readTaskCustomFields($task, $days_field);
+      if ($days_label === null && !empty($custom['daysLabel'])) {
+        $days_label = $custom['daysLabel'];
+      }
+      $due = $custom['due'];
       $description = (string)$task->getDescription();
       $records[] = array(
         'id' => (int)$task->getID(),
@@ -144,7 +173,7 @@ final class RoadmapGraph {
         'points' => $task->getPoints(),
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
-        'fibonacci' => self::customNumber($task, array('fibonacci'), $days_field),
+        'fibonacci' => $custom['fibonacci'],
         'hasRoadmap' => roadmap_has_trigger($description),
         'releases' => $releases,
         'subtaskIds' => $sub_ids,
@@ -191,12 +220,22 @@ final class RoadmapGraph {
       'rootId' => (int)$root->getID(),
       'tasks' => $records,
       'releases' => $release_projects,
+      'daysLabel' => $days_label ? $days_label : 'Fibonacci days',
+      'truncated' => $truncated,
     );
   }
 
-  public static function move(PhabricatorUser $viewer, $root_id, $task_id, $release) {
+  public static function move(
+    PhabricatorUser $viewer,
+    $root_id,
+    $task_id,
+    $release,
+    $pattern_override = null,
+    $days_override = null) {
+
     $task = self::needTask($viewer, $task_id);
-    $releases = self::releaseProjects($viewer, self::releasePatternFor($viewer, $root_id));
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    $releases = self::releaseProjects($viewer, $pattern);
     $by_phid = array();
     $by_name = array();
     foreach ($releases as $row) {
@@ -210,7 +249,7 @@ final class RoadmapGraph {
       }
     }
     $add = array();
-    if ($release) {
+    if ($release !== null && $release !== '') {
       if (empty($by_name[$release])) {
         throw new Exception(pht('Unknown release %s.', $release));
       }
@@ -235,17 +274,23 @@ final class RoadmapGraph {
           ->setNewValue($value),
       ));
     }
-    return self::load($viewer, $root_id);
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 
-  public static function close(PhabricatorUser $viewer, $root_id, $task_id) {
+  public static function close(
+    PhabricatorUser $viewer,
+    $root_id,
+    $task_id,
+    $pattern_override = null,
+    $days_override = null) {
+
     $task = self::needTask($viewer, $task_id);
     self::apply($viewer, $task, array(
       id(new ManiphestTransaction())
         ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
         ->setNewValue('resolved'),
     ));
-    return self::load($viewer, $root_id);
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 
   public static function place(
@@ -253,7 +298,9 @@ final class RoadmapGraph {
     $root_id,
     $task_id,
     $parent_id,
-    $release) {
+    $release,
+    $pattern_override = null,
+    $days_override = null) {
 
     $task = self::needTask($viewer, $task_id);
     $parent = self::needTask($viewer, $parent_id);
@@ -263,8 +310,15 @@ final class RoadmapGraph {
     if (self::reaches($task->getPHID(), $parent->getPHID())) {
       throw new Exception(pht('That would put a task inside its own subtask.'));
     }
-    self::setParentEdge($viewer, $task, $parent->getPHID());
-    return self::move($viewer, $root_id, $task_id, $release ? $release : null);
+    $in_graph_phids = self::collectGraphPHIDs($viewer, $root_id);
+    self::setParentEdge($viewer, $task, $parent->getPHID(), $in_graph_phids);
+    return self::move(
+      $viewer,
+      $root_id,
+      $task_id,
+      ($release !== null && $release !== '') ? $release : null,
+      $pattern_override,
+      $days_override);
   }
 
   public static function create(
@@ -273,27 +327,25 @@ final class RoadmapGraph {
     $title,
     $anchor_id,
     $release,
-    $fibonacci = null) {
+    $fibonacci = null,
+    $pattern_override = null,
+    $days_override = null) {
 
-    $anchor = null;
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    $days_field = self::daysFieldFor($viewer, $root_id, $days_override);
+    $root = ($root_id > 0) ? self::needTask($viewer, $root_id) : null;
+
     $parent_phid = null;
     if ($anchor_id) {
+      // Creating from a task tile creates a direct subtask of that task.
       $anchor = self::needTask($viewer, $anchor_id);
-      $parent_type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
-      $edges = id(new PhabricatorEdgeQuery())
-        ->withSourcePHIDs(array($anchor->getPHID()))
-        ->withEdgeTypes(array($parent_type));
-      $edges->execute();
-      $parent_phids = $edges->getDestinationPHIDs(
-        array($anchor->getPHID()),
-        array($parent_type));
-      $parent_phid = $parent_phids ? head($parent_phids) : $anchor->getPHID();
-      if (!$release) {
-        $release = self::primaryRelease(
-          $viewer,
-          $anchor,
-          self::releasePatternFor($viewer, $root_id));
+      $parent_phid = $anchor->getPHID();
+      if ($release === null || $release === '') {
+        $release = self::primaryRelease($viewer, $anchor, $pattern);
       }
+    } else if ($root) {
+      // Creating from a release band attaches directly under the roadmap root.
+      $parent_phid = $root->getPHID();
     }
 
     $task = ManiphestTask::initializeNewTask($viewer);
@@ -308,11 +360,8 @@ final class RoadmapGraph {
         ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
         ->setNewValue('open'),
     );
-    if ($release) {
-      $phid = self::releasePHID(
-        $viewer,
-        $release,
-        self::releasePatternFor($viewer, $root_id));
+    if ($release !== null && $release !== '') {
+      $phid = self::releasePHID($viewer, $release, $pattern);
       if ($phid) {
         $xactions[] = id(new ManiphestTransaction())
           ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
@@ -334,9 +383,12 @@ final class RoadmapGraph {
         $task,
         'fibonacci',
         (int)$fibonacci,
-        self::daysFieldFor($viewer, $root_id));
+        $days_field);
     }
-    return self::load($viewer, $root_id);
+    if ($root_id <= 0) {
+      return null;
+    }
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 
   public static function setReleaseCapacity(
@@ -368,8 +420,7 @@ final class RoadmapGraph {
       }
       id(new PhabricatorProjectTransactionEditor())
         ->setActor($viewer)
-        ->setContentSource(PhabricatorContentSource::newForSource(
-          PhabricatorConsoleContentSource::SOURCECONST))
+        ->setContentSource(self::contentSource())
         ->setContinueOnNoEffect(true)
         ->setContinueOnMissingFields(true)
         ->applyTransactions($project, array(
@@ -381,48 +432,80 @@ final class RoadmapGraph {
         ));
       return;
     }
-    throw new Exception(pht('This release has no Fibonacci days field.'));
+    throw new Exception(pht('This release has no capacity custom field.'));
+  }
+
+  public static function taskFibonacci(ManiphestTask $task, $exact = null) {
+    $custom = self::readTaskCustomFields($task, $exact);
+    return $custom['fibonacci'];
   }
 
   public static function setFibonacci(PhabricatorUser $viewer, $task_id, $value, $exact = null) {
     $task = self::needTask($viewer, $task_id);
-    self::setCustomNumber($viewer, $task, 'fibonacci', (int)$value, $exact);
+    self::setCustomNumber(
+      $viewer,
+      $task,
+      'fibonacci',
+      ($value === null || $value === '') ? null : (int)$value,
+      $exact);
   }
 
-  public static function duplicate(PhabricatorUser $viewer, $root_id, $task_id, $into_id) {
-    $task = self::needTask($viewer, $task_id);
-    $into = self::needTask($viewer, $into_id);
-    self::apply($viewer, $task, array(
-      id(new ManiphestTransaction())
-        ->setTransactionType(ManiphestTaskMergedIntoTransaction::TRANSACTIONTYPE)
-        ->setNewValue($into->getPHID()),
-    ));
-    return self::load($viewer, $root_id);
+  private static function collectGraphPHIDs(PhabricatorUser $viewer, $root_id) {
+    if ($root_id <= 0) {
+      return array();
+    }
+    $root = id(new ManiphestTaskQuery())
+      ->setViewer($viewer)
+      ->withIDs(array((int)$root_id))
+      ->executeOne();
+    if (!$root) {
+      return array();
+    }
+    $seen = array($root->getPHID() => true);
+    $frontier = array($root->getPHID());
+    $edge_type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
+    while ($frontier && count($seen) < self::MAX_GRAPH_NODES) {
+      $edges = id(new PhabricatorEdgeQuery())
+        ->withSourcePHIDs($frontier)
+        ->withEdgeTypes(array($edge_type));
+      $edges->execute();
+      $next = array();
+      foreach ($frontier as $phid) {
+        foreach ($edges->getDestinationPHIDs(array($phid), array($edge_type)) as $child) {
+          if (empty($seen[$child])) {
+            $seen[$child] = true;
+            $next[] = $child;
+          }
+        }
+      }
+      $frontier = $next;
+    }
+    return $seen;
   }
 
   private static function reaches($from_phid, $target_phid) {
     $type = ManiphestTaskDependsOnTaskEdgeType::EDGECONST;
-    $queue = array($from_phid);
-    $seen = array();
-    $guard = 0;
-    while ($queue && $guard < 40) {
-      $guard++;
-      $phid = array_shift($queue);
-      if (isset($seen[$phid])) {
-        continue;
-      }
-      $seen[$phid] = true;
+    $frontier = array($from_phid);
+    $seen = array($from_phid => true);
+    while ($frontier && count($seen) < self::MAX_CYCLE_NODES) {
       $edges = id(new PhabricatorEdgeQuery())
-        ->withSourcePHIDs(array($phid))
+        ->withSourcePHIDs($frontier)
         ->withEdgeTypes(array($type));
       $edges->execute();
-      $children = $edges->getDestinationPHIDs(array($phid), array($type));
-      foreach ($children as $child) {
-        if ($child === $target_phid) {
-          return true;
+      $next = array();
+      foreach ($frontier as $phid) {
+        $children = $edges->getDestinationPHIDs(array($phid), array($type));
+        foreach ($children as $child) {
+          if ($child === $target_phid) {
+            return true;
+          }
+          if (empty($seen[$child])) {
+            $seen[$child] = true;
+            $next[] = $child;
+          }
         }
-        $queue[] = $child;
       }
+      $frontier = $next;
     }
     return false;
   }
@@ -430,7 +513,8 @@ final class RoadmapGraph {
   private static function setParentEdge(
     PhabricatorUser $viewer,
     ManiphestTask $task,
-    $parent_phid) {
+    $parent_phid,
+    array $in_graph_phids = array()) {
 
     $type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
     $edges = id(new PhabricatorEdgeQuery())
@@ -438,33 +522,51 @@ final class RoadmapGraph {
       ->withEdgeTypes(array($type));
     $edges->execute();
     $current = $edges->getDestinationPHIDs(array($task->getPHID()), array($type));
-    if (count($current) === 1 && $current[0] === $parent_phid) {
-      return;
-    }
+
     $remove = array();
+    $already_present = false;
     foreach ($current as $phid) {
-      if ($phid !== $parent_phid) {
+      if ($phid === $parent_phid) {
+        $already_present = true;
+        continue;
+      }
+      // Only remove previous parents that belong to this roadmap graph,
+      // preserving external parent/epic edges outside this roadmap.
+      if (!$in_graph_phids || isset($in_graph_phids[$phid])) {
         $remove[$phid] = $phid;
       }
     }
-    $value = array('+' => array($parent_phid => $parent_phid));
+    if ($already_present && !$remove) {
+      return;
+    }
+    $value = array();
+    if (!$already_present) {
+      $value['+'] = array($parent_phid => $parent_phid);
+    }
     if ($remove) {
       $value['-'] = $remove;
     }
-    self::apply($viewer, $task, array(
-      id(new ManiphestTransaction())
-        ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
-        ->setMetadataValue('edge:type', $type)
-        ->setNewValue($value),
-    ));
+    if ($value) {
+      self::apply($viewer, $task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue('edge:type', $type)
+          ->setNewValue($value),
+      ));
+    }
+  }
+
+  private static function contentSource() {
+    $source = (php_sapi_name() === 'cli')
+      ? PhabricatorConsoleContentSource::SOURCECONST
+      : PhabricatorWebContentSource::SOURCECONST;
+    return PhabricatorContentSource::newForSource($source);
   }
 
   private static function apply(PhabricatorUser $viewer, ManiphestTask $task, array $xactions) {
     id(new ManiphestTransactionEditor())
       ->setActor($viewer)
-      ->setContentSource(
-        PhabricatorContentSource::newForSource(
-          PhabricatorConsoleContentSource::SOURCECONST))
+      ->setContentSource(self::contentSource())
       ->setContinueOnNoEffect(true)
       ->setContinueOnMissingFields(true)
       ->applyTransactions($task, $xactions);
@@ -480,6 +582,41 @@ final class RoadmapGraph {
       throw new Exception(pht('Task T%s was not found.', $task_id));
     }
     return $task;
+  }
+
+  private static function readTaskCustomFields(ManiphestTask $task, $days_field = null) {
+    $fields = PhabricatorCustomField::getObjectFields(
+      $task,
+      PhabricatorCustomField::ROLE_VIEW);
+    $fields->readFieldsFromStorage($task);
+    $due = null;
+    $fibonacci = null;
+    $days_label = null;
+    foreach ($fields->getFields() as $key => $field) {
+      $name = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
+      if ($due === null && (stripos($key, 'deadline') !== false || stripos($key, 'due') !== false)) {
+        $val = $field->getValueForStorage();
+        if (is_numeric($val) && (int)$val > 0) {
+          $due = (int)$val;
+        }
+      }
+      if (self::fieldHit($key, $name, array('fibonacci'), $days_field)) {
+        if ($days_label === null && $name !== '') {
+          $days_label = $name;
+        }
+        if ($fibonacci === null) {
+          $val = $field->getValueForStorage();
+          if (is_numeric($val) && (int)$val > 0) {
+            $fibonacci = (int)$val;
+          }
+        }
+      }
+    }
+    return array(
+      'due' => $due,
+      'fibonacci' => $fibonacci,
+      'daysLabel' => $days_label,
+    );
   }
 
   private static function customNumber($object, array $needles, $exact = null) {
@@ -534,30 +671,16 @@ final class RoadmapGraph {
           ->setTransactionType(PhabricatorTransactions::TYPE_CUSTOMFIELD)
           ->setMetadataValue('customfield:key', $key)
           ->setOldValue($field->getOldValueForApplicationTransactions())
-          ->setNewValue((int)$value),
+          ->setNewValue($value === null ? null : (int)$value),
       ));
       return;
     }
   }
 
-  private static function deadline(ManiphestTask $task) {
-    $fields = PhabricatorCustomField::getObjectFields(
-      $task,
-      PhabricatorCustomField::ROLE_VIEW);
-    $fields->readFieldsFromStorage($task);
-    foreach ($fields->getFields() as $key => $field) {
-      if (stripos($key, 'deadline') === false && stripos($key, 'due') === false) {
-        continue;
-      }
-      $value = $field->getValueForStorage();
-      if (is_numeric($value) && (int)$value > 0) {
-        return (int)$value;
-      }
-    }
-    return null;
-  }
-
-  private static function lockedIds(array $phids) {
+  private static function lockedIds(PhabricatorUser $viewer, array $phids) {
+    // PhabricatorHandleQuery intentionally hides task IDs for restricted PHIDs
+    // ("Restricted Maniphest Task"). Per ADR 0002, we display only T<id> + LOCKED
+    // without loading titles, priorities, projects, or subtasks.
     $phids = array_values(array_filter($phids));
     if (!$phids) {
       return array();
@@ -594,20 +717,50 @@ final class RoadmapGraph {
     return $names;
   }
 
-  public static function releasePatternFor(PhabricatorUser $viewer, $task_id) {
-    $task = self::triggerTask($viewer, $task_id);
+  public static function releasePatternFor(
+    PhabricatorUser $viewer,
+    $task_id,
+    $override = null) {
+
+    self::triggerLib();
+    if ($override !== null && roadmap_release_pattern_ok($override)) {
+      return $override;
+    }
+    $task = ($task_id > 0) ? self::triggerTask($viewer, $task_id) : null;
     if (!$task || !function_exists('roadmap_release_pattern_from_text')) {
-      return '/^2\\.\\d+$/';
+      return roadmap_default_release_pattern();
     }
     return roadmap_release_pattern_from_text($task->getDescription());
   }
 
-  public static function daysFieldFor(PhabricatorUser $viewer, $task_id) {
-    $task = self::triggerTask($viewer, $task_id);
+  public static function daysFieldFor(
+    PhabricatorUser $viewer,
+    $task_id,
+    $override = null) {
+
+    self::triggerLib();
+    if ($override !== null && roadmap_days_field_ok($override)) {
+      return $override;
+    }
+    $task = ($task_id > 0) ? self::triggerTask($viewer, $task_id) : null;
     if (!$task || !function_exists('roadmap_days_field_from_text')) {
       return null;
     }
     return roadmap_days_field_from_text($task->getDescription());
+  }
+
+  public static function daysFieldLabel(
+    PhabricatorUser $viewer,
+    $task_id,
+    $override = null) {
+
+    $task = ($task_id > 0) ? self::triggerTask($viewer, $task_id) : null;
+    if (!$task) {
+      return 'Fibonacci days';
+    }
+    $days_field = self::daysFieldFor($viewer, $task_id, $override);
+    $custom = self::readTaskCustomFields($task, $days_field);
+    return !empty($custom['daysLabel']) ? $custom['daysLabel'] : 'Fibonacci days';
   }
 
   private static function triggerTask(PhabricatorUser $viewer, $task_id) {
@@ -646,12 +799,15 @@ final class RoadmapGraph {
   }
 
   private static function releasePHID(PhabricatorUser $viewer, $name, $pattern = null) {
-    foreach (self::releaseProjects($viewer, $pattern) as $row) {
-      if ($row['name'] === $name) {
-        return $row['phid'];
-      }
+    self::triggerLib();
+    if (!roadmap_is_release_name($name, $pattern)) {
+      return null;
     }
-    return null;
+    $project = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer)
+      ->withNames(array((string)$name))
+      ->executeOne();
+    return $project ? $project->getPHID() : null;
   }
 
   private static function triggerLib() {

@@ -45,9 +45,9 @@ final class RoadmapApplication extends PhabricatorApplication {
         'embed/(?P<id>[1-9]\d*)/' => 'RoadmapViewController',
         'asset/(?P<name>app\.js|app\.css)' => 'RoadmapAssetController',
         'api/(?P<id>[1-9]\d*)/' => 'RoadmapAPIController',
-        'dialog/create/' => 'RoadmapCreateDialogController',
+        'dialog/create/(?:form/(?P<formKey>[^/]+)/)?' => 'RoadmapCreateDialogController',
         'dialog/capacity/' => 'RoadmapCapacityDialogController',
-        'dialog/release/' => 'RoadmapReleaseDialogController',
+        'dialog/days/' => 'RoadmapTaskDaysDialogController',
         '(?P<id>[1-9]\d*)/' => 'RoadmapViewController',
       ),
     );

@@ -1,0 +1,568 @@
+"""
+Headless Playwright E2E tests for Phabricator Roadmap Extension.
+Runs 100% headless (no visible windows, zero desktop interference).
+"""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+LIB_DIR = ROOT / "lib"
+SHOTS_DIR = ROOT / "out" / "test-shots"
+BASE_URL = os.environ.get("PHAB_URL", "http://phabricator.localtest.me:8088")
+PHAB_USER = os.environ.get("PHAB_USER", "admin")
+PHAB_PASS = os.environ.get("PHAB_PASS", "Roadmap-Dev-2021")
+
+passed = 0
+failed = 0
+
+
+def t_assert(cond, msg):
+    global passed, failed
+    if cond:
+        passed += 1
+    else:
+        failed += 1
+        print(f"  FAIL: {msg}")
+
+
+def strip_edit_blocks(js_text):
+    return re.sub(
+        r"^[ \t]*//<edit>\r?\n.*?^[ \t]*//</edit>\r?\n",
+        "",
+        js_text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+
+
+def build_fixture_html(data, editable=True):
+    css = (LIB_DIR / "roadmap.css").read_text(encoding="utf-8")
+    js = (LIB_DIR / "roadmap.js").read_text(encoding="utf-8")
+    if not editable:
+        js = strip_edit_blocks(js)
+    raw_json = json.dumps(data).replace("<", "\\u003c")
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        f"<title>Fixture</title><style>{css}</style></head><body>"
+        '<div class="rm-app" id="rm-app">'
+        '<header class="rm-top"><div>'
+        '<div class="rm-kicker">Roadmap</div>'
+        '<h1><a id="rm-title-link" href="#"><span id="rm-title">Roadmap</span></a></h1>'
+        '</div><div class="rm-tools">'
+        '<button type="button" id="rm-fold" class="rm-text">First level</button>'
+        '<button type="button" id="rm-unfold" class="rm-text">Unfold all</button>'
+        '<button type="button" id="rm-enlarge" class="rm-icon"></button>'
+        '</div></header>'
+        '<div class="rm-scroll"><div class="rm-board" id="rm-board"></div></div>'
+        '<div class="rm-menu" id="rm-menu" hidden></div>'
+        '<div class="rm-panel" id="rm-panel" hidden></div>'
+        '<div class="rm-toast" id="rm-toast" hidden></div>'
+        '<iframe name="rm-sink" id="rm-sink" hidden></iframe>'
+        "</div>"
+        f'<script type="application/json" id="roadmap-data">{raw_json}</script>'
+        f"<script>{js}</script></body></html>"
+    )
+
+
+def sample_fixture_data(editable=True):
+    return {
+        "mode": "standalone",
+        "rootId": 1,
+        "api": None,
+        "csrf": None,
+        "conduit": {
+            "endpoint": "https://phab.example",
+            "token": "api-test-token",
+            "capacityField": "custom.roadmap.capacity",
+            "daysField": "custom.roadmap.fibonacci",
+        } if editable else None,
+        "releases": [
+            {"name": "2.110", "phid": "PHID-PROJ-2110", "capacity": 8},
+            {"name": "2.120", "phid": "PHID-PROJ-2120", "capacity": 21},
+            {"name": "2.130", "phid": "PHID-PROJ-2130", "capacity": 13},
+        ],
+        "tasks": [
+            {
+                "id": 1, "phid": "PHID-TASK-1", "monogram": "T1", "title": "Root",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "admin",
+                "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+                "dueEpoch": None, "fibonacci": None, "hasRoadmap": True,
+                "releases": ["2.120"], "subtaskIds": [10, 12], "parentIds": [],
+                "uri": "https://phab.example/T1", "isRoot": True, "locked": False,
+            },
+            {
+                "id": 10, "phid": "PHID-TASK-10", "monogram": "T10", "title": "Closed Parent",
+                "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice",
+                "priority": "High", "priorityValue": 80, "points": None, "due": None,
+                "dueEpoch": None, "fibonacci": 3, "hasRoadmap": False,
+                "releases": ["2.120"], "subtaskIds": [11], "parentIds": [1],
+                "uri": "https://phab.example/T10", "isRoot": False, "locked": False,
+            },
+            {
+                "id": 11, "phid": "PHID-TASK-11", "monogram": "T11", "title": "Open Child Under Closed Parent",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "bob",
+                "priority": "Unbreak Now!", "priorityValue": 100, "points": None, "due": None,
+                "dueEpoch": None, "fibonacci": 5, "hasRoadmap": False,
+                "releases": ["2.120"], "subtaskIds": [], "parentIds": [10],
+                "uri": "https://phab.example/T11", "isRoot": False, "locked": False,
+            },
+            {
+                "id": 12, "phid": "PHID-TASK-12", "monogram": "T12", "title": "Future Target",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "carol",
+                "priority": "Low", "priorityValue": 25, "points": None, "due": None,
+                "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+                "releases": ["2.130"], "subtaskIds": [], "parentIds": [1],
+                "uri": "https://phab.example/T12", "isRoot": False, "locked": False,
+            },
+            {
+                "id": 13, "phid": "PHID-TASK-13", "monogram": "T13", "title": "Past Done",
+                "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "dave",
+                "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+                "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+                "releases": ["2.110"], "subtaskIds": [], "parentIds": [1],
+                "uri": "https://phab.example/T13", "isRoot": False, "locked": False,
+            },
+        ],
+    }
+
+
+def run_standalone_tests(browser):
+    print("--- Standalone / Fixture Browser Tests ---")
+    # 1. View-only mode (stripped //<edit>) has zero JS errors & starts in First level + Open only on unfolded bands
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.set_content(build_fixture_html(sample_fixture_data(editable=False), editable=False))
+    page.wait_for_timeout(150)
+    t_assert(len(errors) == 0, f"view-only stripped JS runs with zero page errors (got {errors})")
+
+    # Default on fresh load: Open only is active on ALL release bands (including folded past bands)
+    only_2120 = page.locator('.rm-col[data-release="2.120"] .rm-col-head button.rm-text')
+    only_2130 = page.locator('.rm-col[data-release="2.130"] .rm-col-head button.rm-text')
+    only_2110 = page.locator('.rm-col[data-release="2.110"] .rm-col-head button.rm-text')
+    t_assert(only_2120.text_content() == "Show all", "Current band 2.120 starts in Open only mode")
+    t_assert(only_2130.text_content() == "Show all", "Future band 2.130 starts in Open only mode")
+    t_assert(only_2110.text_content() == "Show all", "Folded past band 2.110 also starts in Open only mode")
+
+    # 2. Bug repro: T10 (closed parent) is collapsed by First level default, AND Open only is active -> open child T11 MUST stay visible!
+    t11_card = page.locator('.rm-card[data-id="11"]')
+    t_assert(
+        t11_card.count() == 1 and t11_card.is_visible(),
+        "Open child T11 stays visible on fresh load when closed parent T10 is collapsed and Open only is active",
+    )
+    # Clicking Show all reveals T10 with its nest still collapsed (First level default)
+    only_2120.click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-nest[data-fold="task:10"].is-closed').count() == 1,
+        "First level default collapses T10 same-release subtask nest on fresh load",
+    )
+    ctx.close()
+
+    # 3. Standalone --edit mode: conduitForm fallback & Edit task URL & drag cancel cleanup
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    # Force fetch to https://phab.example/* to fail (simulating CORS block)
+    page.route("https://phab.example/**", lambda route: route.abort())
+    page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
+    page.wait_for_timeout(150)
+    t_assert(len(errors) == 0, f"editable fixture runs with zero page errors (got {errors})")
+
+    # Hook HTMLFormElement.prototype.submit, window.open, and window.prompt
+    page.evaluate(
+        """() => {
+        window.__submittedForms = [];
+        window.__openedUrls = [];
+        window.__promptCalled = 0;
+        HTMLFormElement.prototype.submit = function () {
+            const paramsInput = this.querySelector('input[name="params"]');
+            window.__submittedForms.push({
+                action: this.action,
+                params: paramsInput ? JSON.parse(paramsInput.value) : null
+            });
+        };
+        window.open = function (url) {
+            window.__openedUrls.push(String(url));
+            return null;
+        };
+        window.prompt = function () {
+            window.__promptCalled++;
+            return "should never be called";
+        };
+    }"""
+    )
+
+    # 3a. Edit task URL in standalone mode must include endpoint (not relative /maniphest/...)
+    page.locator('.rm-card[data-id="11"]').click(button="right")
+    page.locator('#rm-menu button', has_text="Edit task").click()
+    page.wait_for_timeout(100)
+    opened = page.evaluate("() => window.__openedUrls")
+    t_assert(
+        len(opened) == 1 and opened[0].startswith("https://phab.example/maniphest/task/edit/11/"),
+        f"Edit task in standalone mode uses full endpoint URL (got {opened})",
+    )
+
+    # 3b. Release band menu in standalone --edit has Set Fibonacci days and uses styled modal (not window.prompt)
+    page.locator('.rm-col[data-release="2.120"] .rm-col-head').click(button="right")
+    set_days_btn = page.locator('#rm-menu button', has_text="Set Fibonacci days")
+    t_assert(set_days_btn.count() == 1, "Standalone --edit release menu includes Set Fibonacci days")
+    set_days_btn.click()
+    page.wait_for_timeout(100)
+    t_assert(page.locator(".rm-modal").count() == 1, "Set Fibonacci days opens styled .rm-modal in standalone --edit")
+    page.locator('.rm-modal select[name="days"]').select_option("34")
+    page.locator('.rm-modal button[type="submit"]').click()
+    page.wait_for_timeout(200)
+    submitted = page.evaluate("() => window.__submittedForms")
+    t_assert(
+        len(submitted) >= 1 and submitted[-1]["action"].endswith("/api/project.edit"),
+        f"Set Fibonacci days submits to project.edit (got {submitted[-1] if submitted else None})",
+    )
+    if submitted:
+        cap_txns = submitted[-1]["params"]["transactions"]
+        t_assert(
+            any(t.get("type") == "custom.roadmap.capacity" and t.get("value") == 34 for t in cap_txns),
+            f"Set Fibonacci days sends custom.roadmap.capacity=34 (got {cap_txns})",
+        )
+    meta_text = page.locator('.rm-col[data-release="2.120"] .rm-col-meta').text_content()
+    t_assert("/ 34 days" in meta_text, f"Column meter updates live to 34 days (got {meta_text!r})")
+
+    # 3c. Task tile Set Fibonacci days in standalone --edit sets TASK days (not release capacity!)
+    page.locator('.rm-card[data-id="11"]').click(button="right")
+    task_days_btn = page.locator('#rm-menu button', has_text="Set Fibonacci days")
+    t_assert(task_days_btn.count() == 1, "Standalone --edit task menu includes Set Fibonacci days")
+    task_days_btn.click()
+    page.wait_for_timeout(100)
+    t_assert(
+        "T11" in (page.locator(".rm-modal h2").text_content() or ""),
+        "Task Set Fibonacci days modal is titled for T11, not the release band",
+    )
+    page.locator('.rm-modal select[name="days"]').select_option("8")
+    page.locator('.rm-modal button[type="submit"]').click()
+    page.wait_for_timeout(200)
+    submitted = page.evaluate("() => window.__submittedForms")
+    t_assert(
+        len(submitted) >= 1 and submitted[-1]["action"].endswith("/api/maniphest.edit"),
+        f"Task Set Fibonacci days submits to maniphest.edit (got {submitted[-1] if submitted else None})",
+    )
+    if submitted:
+        td_txns = submitted[-1]["params"]["transactions"]
+        t_assert(
+            submitted[-1]["params"].get("objectIdentifier") == "PHID-TASK-11"
+            and any(t.get("type") == "custom.roadmap.fibonacci" and t.get("value") == 8 for t in td_txns),
+            f"Task Set Fibonacci days updates T11 custom.roadmap.fibonacci=8 (got {submitted[-1]['params']})",
+        )
+    t_assert(
+        page.locator('.rm-card[data-id="11"] .rm-days').text_content() == "8d",
+        "Task card badge updates live to 8d",
+    )
+
+    # 3d. Add task on release band & Add subtask on task tile open Phabricator's full native Create Task form
+    page.locator('.rm-col[data-release="2.130"] .rm-col-head').click(button="right")
+    page.locator('#rm-menu button', has_text="Add task").click()
+    page.wait_for_timeout(100)
+    opened = page.evaluate("() => window.__openedUrls")
+    t_assert(
+        opened[-1] == "https://phab.example/maniphest/task/edit/form/default/?parent=1&status=open&projects=PHID-PROJ-2130",
+        f"Release band Add task opens native Phabricator create form with root parent & band release (got {opened[-1]})",
+    )
+
+    page.locator('.rm-card[data-id="11"]').click(button="right")
+    page.locator('#rm-menu button', has_text="Add subtask").click()
+    page.wait_for_timeout(100)
+    opened = page.evaluate("() => window.__openedUrls")
+    t_assert(
+        opened[-1] == "https://phab.example/maniphest/task/edit/form/default/?parent=11&status=open&projects=PHID-PROJ-2120",
+        f"Task tile Add subtask opens native Phabricator create form with task as parent & its release (got {opened[-1]})",
+    )
+    t_assert(page.evaluate("() => window.__promptCalled") == 0, "window.prompt is never called in standalone --edit")
+
+    # 3e. Close task fallback to conduitForm must send status=resolved, NOT createTransactions!
+    page.locator('.rm-card[data-id="11"]').click(button="right")
+    page.locator('#rm-menu button', has_text="Close").first.click()
+    page.wait_for_timeout(300)
+    submitted = page.evaluate("() => window.__submittedForms")
+    t_assert(len(submitted) >= 1, f"conduitForm fallback triggered on fetch failure (got {len(submitted)})")
+    if submitted:
+        txns = submitted[-1]["params"]["transactions"]
+        has_resolved = any(t.get("type") == "status" and t.get("value") == "resolved" for t in txns)
+        has_bad_title = any(t.get("type") == "title" for t in txns)
+        has_bad_desc = any(t.get("type") == "description" for t in txns)
+        t_assert(
+            has_resolved and not has_bad_title and not has_bad_desc,
+            f"conduitForm close must send status=resolved only (got {txns})",
+        )
+
+    # 3f. Same-release drag (reparenting T11 to main level of its OWN release 2.120) must NOT strip 2.120 tag!
+    page.evaluate(
+        """() => {
+        window.__submittedForms = [];
+        // Show all in 2.120 so T10 is visible, then drag T11 onto main level of 2.120
+        document.querySelector('.rm-col[data-release="2.120"] .rm-col-head button.rm-text').click();
+    }"""
+    )
+    page.wait_for_timeout(120)
+    # Unfold T10 so T11 is visible under T10, then drag T11 to empty space in 2.120 (root parent, same release 2.120)
+    page.locator('.rm-card[data-id="10"] button[data-fold="task:10"]').click()
+    page.wait_for_timeout(420)
+    page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="11"]');
+        const col = document.querySelector('.rm-col[data-release="2.120"]');
+        const stack = col.querySelector('.rm-cards');
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        const r = stack.getBoundingClientRect();
+        stack.dispatchEvent(new DragEvent('dragover', {
+            bubbles: true, cancelable: true, dataTransfer: dt,
+            clientX: r.left + 10, clientY: r.bottom + 40
+        }));
+        stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }"""
+    )
+    page.wait_for_timeout(250)
+    submitted = page.evaluate("() => window.__submittedForms")
+    t_assert(len(submitted) >= 1, "Same-release drag submits maniphest.edit")
+    if submitted:
+        drag_txns = submitted[-1]["params"]["transactions"]
+        has_proj_remove = any(t.get("type") == "projects.remove" for t in drag_txns)
+        has_proj_add = any(t.get("type") == "projects.add" for t in drag_txns)
+        has_parents_set = any(t.get("type") == "parents.set" and t.get("value") == ["PHID-TASK-1"] for t in drag_txns)
+        t_assert(
+            has_parents_set and not has_proj_remove and not has_proj_add,
+            f"Same-release drag must ONLY change parent and NOT remove/re-add the same release tag (got {drag_txns})",
+        )
+
+    # 3g. Drag-and-drop cancel must NOT leave collapsed nest stuck open
+    page.reload()
+    page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
+    page.wait_for_timeout(150)
+    # Show all in 2.120 so closed T10 (whose nest starts closed by First level default) is visible
+    page.locator('.rm-col[data-release="2.120"] .rm-col-head button.rm-text').click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-nest[data-fold="task:10"].is-closed').count() == 1,
+        "T10 nest starts closed before drag",
+    )
+    # Simulate drag of T12 over T10, then dragend (cancel without drop)
+    page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="12"]');
+        const dst = document.querySelector('.rm-card[data-id="10"]');
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        const r = dst.getBoundingClientRect();
+        dst.dispatchEvent(new DragEvent('dragover', {
+            bubbles: true, cancelable: true, dataTransfer: dt,
+            clientX: r.left + 10, clientY: r.top + 10
+        }));
+        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }"""
+    )
+    page.wait_for_timeout(100)
+    nest_closed_after = page.locator('.rm-nest[data-fold="task:10"].is-closed').count() == 1
+    t_assert(nest_closed_after, "Cancelled drag must restore collapsed nest back to is-closed")
+    ctx.close()
+
+
+def run_live_tests(browser):
+    print("--- Live Phabricator Browser Tests ---")
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+
+    # Login to Phabricator
+    page.goto(f"{BASE_URL}/auth/start/", wait_until="domcontentloaded")
+    if page.locator('input[name="username"]').count() > 0:
+        page.fill('input[name="username"]', PHAB_USER)
+        page.fill('input[name="password"]', PHAB_PASS)
+        page.click('button[type="submit"], input[type="submit"]')
+        page.wait_for_load_state("networkidle")
+
+    root_file = ROOT / "out" / "root-task.txt"
+    root_monogram = root_file.read_text().strip() if root_file.is_file() else "T34"
+    root_id = int(re.sub(r"\D", "", root_monogram) or "34")
+
+    # 1. Check X-Frame-Options header on /roadmap/embed/<id>/
+    embed_resp = page.request.get(f"{BASE_URL}/roadmap/embed/{root_id}/")
+    xfo = (embed_resp.headers.get("x-frame-options") or "").upper()
+    t_assert(xfo == "SAMEORIGIN", f"/roadmap/embed/{root_id}/ should send X-Frame-Options: SAMEORIGIN (got {xfo!r})")
+
+    # 2. Load the task page with embedded roadmap
+    page.goto(f"{BASE_URL}/{root_monogram}", wait_until="networkidle")
+    frame_el = page.locator('iframe[src*="/roadmap/embed/"]').first
+    t_assert(frame_el.count() == 1, f"Roadmap iframe embedded on /{root_monogram}")
+    frame = frame_el.content_frame
+    frame.locator(".rm-col").first.wait_for(timeout=10000)
+    page.wait_for_timeout(300)
+
+    t_assert(len(errors) == 0, f"Live /{root_monogram} has zero page errors (got {errors})")
+    t_assert(frame.locator(".rm-col.rm-current").count() >= 1, "Current release column rendered")
+    t_assert(frame.locator(".rm-col.rm-past.is-folded").count() >= 1, "Past release columns start folded")
+    t_assert(frame.locator("#rm-wires path").count() >= 1, "Cross-release SVG arrows rendered")
+    # Default fresh load: First level (T35 subtask nest closed) + Open only on all unfolded bands
+    t_assert(
+        frame.locator('.rm-nest[data-fold="task:35"].is-closed').count() == 1,
+        "Live board starts in First level (T35 same-release subtasks folded)",
+    )
+    t_assert(
+        frame.locator('.rm-col.rm-current .rm-col-head button.rm-text').text_content() == "Show all",
+        "Live current release band starts with Open only enabled",
+    )
+    t_assert(
+        frame.locator('.rm-col.rm-future .rm-col-head button.rm-text').first.text_content() == "Show all",
+        "Live future release bands start with Open only enabled",
+    )
+    t_assert(
+        frame.locator('.rm-col.rm-past .rm-col-head button.rm-text').first.text_content() == "Show all",
+        "Live folded past release bands also start with Open only enabled",
+    )
+
+    # 2b. Verify real Phabricator dialogs open with exact parent/release/target context
+    # Release band Add task -> full Phabricator Create Task dialog with Parent = T34 & Tag = 2.120
+    frame.locator(".rm-col.rm-current .rm-col-head").click(button="right")
+    frame.locator("#rm-menu button", has_text="Add task").click()
+    dlg = page.locator(".aphront-dialog-view").first
+    dlg.wait_for(state="visible", timeout=5000)
+    dlg_text = dlg.text_content() or ""
+    t_assert(
+        "Create Task" in dlg_text and f"T{root_id}:" in dlg_text and "Description" in dlg_text and "2.120" in dlg_text,
+        f"Release band Add task opens full Phabricator Create Task dialog with parent T{root_id} and tag 2.120",
+    )
+    dlg.locator("a, button", has_text="Cancel").first.click()
+    page.wait_for_timeout(300)
+
+    # Task tile Add subtask -> full Phabricator Create Task dialog with Parent = that tile (T35) & Tag = 2.120
+    frame.locator('.rm-card[data-id="35"]').click(button="right")
+    frame.locator("#rm-menu button", has_text="Add subtask").click()
+    dlg_sub = page.locator(".aphront-dialog-view").first
+    dlg_sub.wait_for(state="visible", timeout=5000)
+    dlg_sub_text = dlg_sub.text_content() or ""
+    t_assert(
+        "Create Task" in dlg_sub_text and "T35:" in dlg_sub_text and "Description" in dlg_sub_text and "2.120" in dlg_sub_text,
+        "Task tile Add subtask opens full Phabricator Create Task dialog with parent T35 and tag 2.120",
+    )
+    dlg_sub.locator("a, button", has_text="Cancel").first.click()
+    page.wait_for_timeout(300)
+
+    # Release band Set Fibonacci days -> Release 2.120 capacity dialog
+    frame.locator(".rm-col.rm-current .rm-col-head").click(button="right")
+    frame.locator("#rm-menu button", has_text="Set Fibonacci days").click()
+    dlg2 = page.locator(".aphront-dialog-view").first
+    dlg2.wait_for(state="visible", timeout=5000)
+    t_assert("Release 2.120" in (dlg2.text_content() or ""), "Release band Set Fibonacci days opens Release 2.120 dialog")
+    dlg2.locator("a, button", has_text="Cancel").first.click()
+    page.wait_for_timeout(300)
+
+    # Task tile Set Fibonacci days -> T35 task days dialog (NOT Release capacity!)
+    frame.locator('.rm-card[data-id="35"]').click(button="right")
+    frame.locator("#rm-menu button", has_text="Set Fibonacci days").click()
+    dlg3 = page.locator(".aphront-dialog-view").first
+    dlg3.wait_for(state="visible", timeout=5000)
+    dlg3_text = dlg3.text_content() or ""
+    t_assert("T35" in dlg3_text and "Release 2.120" not in dlg3_text, f"Task tile Set Fibonacci days opens T35 dialog, not Release dialog (got {dlg3_text[:80]!r})")
+    dlg3.locator("a, button", has_text="Cancel").first.click()
+    page.wait_for_timeout(300)
+    t_assert(len(errors) == 0, f"Opening/cancelling Phabricator dialogs produces zero page errors (got {errors})")
+
+    # 3. CSRF protection test on /roadmap/api/<id>/ (cross-site simple POST with no CSRF header!)
+    csrf_no_header = page.evaluate(
+        """async (id) => {
+        const res = await fetch('/roadmap/api/' + id + '/', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'text/plain' },
+            body: JSON.stringify({ action: 'move', taskId: 999999, release: '' })
+        });
+        const text = await res.text();
+        return { status: res.status, text };
+    }""",
+        root_id,
+    )
+    # Without CSRF validation, it tries to load task 999999 ("Task T999999 was not found.")
+    # With proper CSRF validation, it MUST reject with CSRF error / HTTP 403 BEFORE touching task 999999!
+    csrf_rejected = (
+        csrf_no_header["status"] in (400, 403)
+        or "csrf" in csrf_no_header["text"].lower()
+    )
+    t_assert(
+        csrf_rejected,
+        f"POST /roadmap/api/{root_id}/ without CSRF token must be rejected as CSRF error (got status={csrf_no_header['status']} body={csrf_no_header['text'][:120]})",
+    )
+
+    csrf_bad_header = page.evaluate(
+        """async (id) => {
+        const res = await fetch('/roadmap/api/' + id + '/', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-Phabricator-Csrf': 'invalid-token' },
+            body: JSON.stringify({ action: 'move', taskId: 999999, release: '' })
+        });
+        const text = await res.text();
+        return { status: res.status, text };
+    }""",
+        root_id,
+    )
+    csrf_bad_rejected = (
+        csrf_bad_header["status"] in (400, 403)
+        or "csrf" in csrf_bad_header["text"].lower()
+    )
+    t_assert(
+        csrf_bad_rejected,
+        f"POST /roadmap/api/{root_id}/ with invalid CSRF token must be rejected (got status={csrf_bad_header['status']} body={csrf_bad_header['text'][:120]})",
+    )
+
+    # 4. Enlarge & shrink must NOT reload iframe or wipe openOnly filter
+    # Current band starts in Open only ("Show all"); toggle it to "Open only" and verify enlarge/shrink keeps it!
+    cur_only = frame.locator('.rm-col.rm-current .rm-col-head button.rm-text')
+    cur_only.click()
+    page.wait_for_timeout(100)
+    t_assert(cur_only.text_content() == "Open only", "Open only toggled off before enlarge")
+    frame.locator("#rm-enlarge").click()
+    page.wait_for_timeout(500)
+    # Re-acquire frame handle in case DOM moved
+    frame_after = page.locator('iframe[src*="/roadmap/embed/"]').first.content_frame
+    only_after_enlarge = frame_after.locator('.rm-col.rm-current .rm-col-head button.rm-text').text_content()
+    t_assert(
+        only_after_enlarge == "Open only",
+        f"Enlarge must preserve in-memory state like openOnly filter (got {only_after_enlarge!r})",
+    )
+    page.screenshot(path=str(SHOTS_DIR / "live-enlarged.png"))
+    frame_after.locator("#rm-enlarge").click()
+    page.wait_for_timeout(500)
+    frame_back = page.locator('iframe[src*="/roadmap/embed/"]').first.content_frame
+    only_after_shrink = frame_back.locator('.rm-col.rm-current .rm-col-head button.rm-text').text_content()
+    t_assert(
+        only_after_shrink == "Open only",
+        f"Shrink must preserve in-memory state like openOnly filter (got {only_after_shrink!r})",
+    )
+    page.screenshot(path=str(SHOTS_DIR / "live-board.png"))
+    ctx.close()
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "all"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            if mode in ("all", "standalone"):
+                run_standalone_tests(browser)
+            if mode in ("all", "live"):
+                run_live_tests(browser)
+        finally:
+            browser.close()
+
+    print(f"\nPlaywright E2E Summary: {passed} passed, {failed} failed.")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
