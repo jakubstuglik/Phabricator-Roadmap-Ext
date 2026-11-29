@@ -85,6 +85,14 @@ final class RoadmapAPIController extends PhabricatorController {
             $cap_days,
             RoadmapGraph::releasePatternFor($viewer, $id, $pattern));
           $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
+        } else if ($action === 'carryover') {
+          $graph = RoadmapGraph::carryover(
+            $viewer,
+            $id,
+            idx($payload, 'fromRelease'),
+            idx($payload, 'toRelease'),
+            $pattern,
+            $days);
         } else {
           $graph = null;
         }

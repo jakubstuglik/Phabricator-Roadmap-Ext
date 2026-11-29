@@ -8,11 +8,14 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 
 - **Zero-schema Maniphest embed:** Add the single line `RoadmapPhabricatorRender` to any task description to render its interactive release board in place, hide the stock Related Objects task graph, and fold noisy non-comment history updates while leaving comments untouched.
 - **Executive health & risk strip:** A live progress bar in the header summarizes overall completion (`done / total (%) · Xd open`) alongside a clickable **`⚠ N risks`** pill (highlighting backward dependencies, overdue deadlines, and open spillover sitting in past releases).
-- **Instant search & quick filter bar:** Press `/` (or click the search box) to filter by title, `T`-number, owner, status, or release, or toggle one-click chips (**Unestimated**, **Hot / Blocked**, **Risks**) and an **All owners** dropdown. Non-matching cards dim cleanly while folded past-release bands and collapsed parent nests automatically unfold to reveal every matching card — and fold back when you clear the filter.
+- **Instant search & quick filter bar:** Press `/` (or click the search box) to filter by title, `T`-number, owner, status, or release, or toggle one-click chips (**Unestimated**, **Hot / Blocked**, **Stale**, **Risks**) and an **All owners** dropdown. Non-matching cards dim cleanly while folded past-release bands and collapsed parent nests automatically unfold to reveal every matching card — and fold back when you clear the filter.
+- **1-click "Carry Over Spillover" on past releases:** When a past release band still has open tasks, click the **`↪ Move N to <current>`** pill in the band header (or right-click the band → **Move N open tasks to `<current>`**) to move all open spillover tasks to the current release in one shot across Phabricator embedded, Chrome extension, and standalone `--edit` modes.
+- **Owner Workload Breakdown Drawer (`Workload` / `W`):** Toggle an in-board matrix showing open tasks and open Fibonacci days per owner (including `(unassigned)`) across every active release, with proportional capacity load bars, overload cues, and 1-click owner filtering directly from any row — works in both editable and view-only snapshots.
+- **Aging / Stale Task Indicator (`⏳ Nd`):** Automatically flags open tasks with no updates in 14+ days (stronger accent at 30+ days) using Phabricator's `dateModified`, adds a dedicated **Stale** filter chip, and displays the exact last-updated date and age in the `+` task details panel (`LOCKED` tasks never leak timestamps).
 - **Release bands, capacity & overload alerts:** Releases are ordinary Phabricator project tags (defaults to `Sprint-*`, configurable site-wide via `roadmap.release-pattern` or per board with simple wildcards like `releases:2.#` or `releases:2.100,2.120,2.140`). Each band tracks open count, assigned days vs. capacity, crimson **`+Xd over`** overload badges, clickable **`N unest.`** pills, and a discoverable **`+ Add task`** footer button.
 - **Backward cross-release dependency alarms & drag guardrail:** Whenever a subtask is scheduled in a *later* release than its parent (or a parent depends on a later release), the board draws a crimson dashed dependency arc (even across non-adjacent open columns), tags the card **`⚠ Back dep`**, and warns you live while dragging if a drop would introduce a backward dependency.
 - **2-click inline Fibonacci estimation & subtree rollups:** Click any card's effort badge (`3d` or `+d`) to pick a Fibonacci estimate (`— 1 2 3 5 8 13 21`) in two clicks without opening a dialog. Parent cards with subtasks display a subtle subtree progress bar (`done/total · Xd` open effort).
-- **Hover blast-radius spotlight, Compact density & keyboard shortcuts:** Hover any card to spotlight its connected dependency neighborhood (ancestors, descendants, and wires), press **`C`** (or click **Compact**) for a high-density executive view, and press **`?`** to view keyboard shortcuts (`/` search, `C` compact, `Esc` clear/close, `Right-click / Ctrl / Esc` cancel drag).
+- **Hover blast-radius spotlight, Compact density & keyboard shortcuts:** Hover any card to spotlight its connected dependency neighborhood (ancestors, descendants, and wires), press **`W`** for **Workload**, press **`C`** (or click **Compact**) for a high-density executive view, and press **`?`** to view keyboard shortcuts (`/` search, `W` workload, `C` compact, `Esc` clear/close, `Right-click / Ctrl / Esc` cancel drag).
 - **Clean first-load defaults:** Fresh loads start in **First level** (same-release subtasks folded), past releases folded into 40px vertical rails, and **Open only** enabled across every release band.
 - **Nesting, chains & dependency arrows:** Same-release subtasks nest under their parent with a jump-to-parent `↑` button; cross-release ancestors and children show as clickable breadcrumb chains and smooth curved arrows drawn between adjacent open bands (plus always-visible crimson arcs for backward dependencies).
 - **Drag-and-drop planning:** Drag cards onto another task tile to reparent as a subtask (shown with an indented placeholder and nesting guide line), or between tiles / into an open release band to place at the top level under the roadmap root. A cursor-following hint reminds you that **Right-click, Ctrl, or Esc** cancels the drag (and turns crimson with a warning if the drop would create a backward dependency). External parent edges outside the current roadmap are preserved.
@@ -63,7 +66,11 @@ Every release displays an open-task badge — red when at least one task is open
 
 Use the quick filter bar (`/` to focus search, owner dropdown, **Unestimated**, **Hot / Blocked**, **Risks**) or click **`⚠ N risks`** in the header to zero in on trouble spots. Any folded past-release band or collapsed parent nest containing a matching card automatically unfolds while the filter is active, dimming non-matching tiles, and folds back automatically when you click **Clear** (or press `Esc`).
 
-![Risks filter active: folded past release 2.110 automatically unfolds to reveal spillover risk tasks while dimming unrelated tiles.](docs/screenshots/filters-and-risks.png)
+![Risks filter active: folded past release 2.110 automatically unfolds to reveal spillover risk tasks (with aging badge and 1-click Move to 2.120 carryover pill) while dimming unrelated tiles.](docs/screenshots/filters-and-risks.png)
+
+Click **Workload** (or press `W`) to inspect open Fibonacci days per owner (including `(unassigned)`) across every active release and click any owner row to filter the board directly.
+
+![Owner Workload Breakdown drawer showing open days per owner per release with capacity bars and 1-click owner filtering.](docs/screenshots/workload-drawer.png)
 
 Folding the current release uses the same 40px rail. Curved dependency arrows are drawn between neighbouring open releases — a folded rail does not count as a band in between, so the arrow crosses it and disappears once that band is opened. Backward cross-release dependencies are always rendered in dashed crimson so scheduling mistakes never hide across bands.
 
@@ -265,7 +272,7 @@ python tests/run.py
 Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
 
 ```powershell
-python scripts/package.py --version 1.1.0
+python scripts/package.py --version 1.2.0
 ```
 
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).

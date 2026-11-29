@@ -177,6 +177,7 @@ final class RoadmapGraph {
         'points' => $task->getPoints(),
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
+        'dateModified' => $task->getDateModified() ? (int)$task->getDateModified() : null,
         'fibonacci' => $custom['fibonacci'],
         'hasRoadmap' => roadmap_has_trigger($description),
         'releases' => $releases,
@@ -210,6 +211,7 @@ final class RoadmapGraph {
         'points' => null,
         'due' => null,
         'dueEpoch' => null,
+        'dateModified' => null,
         'fibonacci' => null,
         'hasRoadmap' => false,
         'releases' => array(),
@@ -278,6 +280,87 @@ final class RoadmapGraph {
           ->setNewValue($value),
       ));
     }
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
+  }
+
+  public static function carryover(
+    PhabricatorUser $viewer,
+    $root_id,
+    $from_release,
+    $to_release,
+    $pattern_override = null,
+    $days_override = null) {
+
+    $from_release = trim((string)$from_release);
+    $to_release = trim((string)$to_release);
+    if ($from_release === '' || $to_release === '') {
+      throw new Exception(pht('Both source and target releases are required.'));
+    }
+    if ($from_release === $to_release) {
+      return self::load($viewer, $root_id, $pattern_override, $days_override);
+    }
+
+    $graph = self::load($viewer, $root_id, $pattern_override, $days_override);
+    if (!$graph) {
+      throw new Exception(pht('Unknown roadmap task T%s.', (int)$root_id));
+    }
+
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    $releases = self::releaseProjects($viewer, $pattern);
+    $by_phid = array();
+    $by_name = array();
+    foreach ($releases as $row) {
+      $by_phid[$row['phid']] = $row['name'];
+      $by_name[$row['name']] = $row['phid'];
+    }
+    if (empty($by_name[$to_release])) {
+      throw new Exception(pht('Unknown release %s.', $to_release));
+    }
+    $to_phid = $by_name[$to_release];
+
+    $move_ids = array();
+    foreach ($graph['tasks'] as $rec) {
+      if (!empty($rec['isRoot']) || !empty($rec['locked']) || !empty($rec['closed'])) {
+        continue;
+      }
+      $rels = !empty($rec['releases']) ? $rec['releases'] : array();
+      $primary = $rels ? end($rels) : null;
+      if ($primary === $from_release) {
+        $move_ids[] = (int)$rec['id'];
+      }
+    }
+
+    foreach ($move_ids as $tid) {
+      $task = self::needTask($viewer, $tid);
+      $remove = array();
+      foreach ($task->getProjectPHIDs() as $phid) {
+        if (isset($by_phid[$phid]) && $phid !== $to_phid) {
+          $remove[$phid] = $phid;
+        }
+      }
+      $add = array();
+      if (!in_array($to_phid, $task->getProjectPHIDs(), true)) {
+        $add[$to_phid] = $to_phid;
+      }
+      $value = array();
+      if ($add) {
+        $value['+'] = $add;
+      }
+      if ($remove) {
+        $value['-'] = $remove;
+      }
+      if ($value) {
+        self::apply($viewer, $task, array(
+          id(new ManiphestTransaction())
+            ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+            ->setMetadataValue(
+              'edge:type',
+              PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+            ->setNewValue($value),
+        ));
+      }
+    }
+
     return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 

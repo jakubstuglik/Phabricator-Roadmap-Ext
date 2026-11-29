@@ -32,12 +32,14 @@
     owner: "",
     unestimated: false,
     hot: false,
-    risks: false
+    risks: false,
+    stale: false
   };
   var activeFilterMatches = null;
   var filterOpenAncestors = {};
   var filterOpenColumns = {};
   var compactMode = false;
+  var workloadOpen = false;
   var helpPop = null;
   //<edit>
   var dragCancelled = false;
@@ -159,6 +161,8 @@
       }
     } else if (event.key === "c" || event.key === "C") {
       toggleCompactMode();
+    } else if (event.key === "w" || event.key === "W") {
+      toggleWorkloadDrawer();
     } else if (event.key === "?") {
       var hBtn = document.getElementById("rm-help");
       if (hBtn) {
@@ -632,6 +636,7 @@
       ["Focus search", "/"],
       ["First level", "F"],
       ["Unfold all", "U"],
+      ["Owner workload", "W"],
       ["Compact density", "C"],
       ["Cancel drag", "Right-click / Ctrl / Esc"],
       ["Close / clear", "Esc"]
@@ -664,6 +669,14 @@
     }
     var tools = document.querySelector(".rm-tools");
     if (tools && !document.getElementById("rm-compact")) {
+      var wBtn = document.createElement("button");
+      wBtn.type = "button";
+      wBtn.id = "rm-workload";
+      wBtn.className = "rm-text";
+      wBtn.textContent = "Workload";
+      wBtn.title = "Toggle owner workload breakdown by release (W)";
+      wBtn.addEventListener("click", toggleWorkloadDrawer);
+
       var cBtn = document.createElement("button");
       cBtn.type = "button";
       cBtn.id = "rm-compact";
@@ -685,9 +698,11 @@
 
       var ref = document.getElementById("rm-enlarge");
       if (ref && ref.parentNode === tools) {
+        tools.insertBefore(wBtn, ref);
         tools.insertBefore(cBtn, ref);
         tools.insertBefore(hBtn, ref);
       } else {
+        tools.appendChild(wBtn);
         tools.appendChild(cBtn);
         tools.appendChild(hBtn);
       }
@@ -719,6 +734,9 @@
       ownerSel.addEventListener("change", function () {
         filterState.owner = ownerSel.value || "";
         render();
+        if (filterState.owner) {
+          window.setTimeout(scrollToFirstFilterMatch, 20);
+        }
       });
       bar.appendChild(ownerSel);
 
@@ -731,12 +749,16 @@
         b.addEventListener("click", function () {
           filterState[key] = !filterState[key];
           render();
+          if (filterState[key]) {
+            window.setTimeout(scrollToFirstFilterMatch, 20);
+          }
         });
         bar.appendChild(b);
         return b;
       }
       makeChip("rm-chip-unest", "unestimated", "Unestimated");
       makeChip("rm-chip-hot", "hot", "Hot / Blocked");
+      makeChip("rm-chip-stale", "stale", "Stale");
       makeChip("rm-chip-risks", "risks", "Risks");
 
       var countEl = document.createElement("span");
@@ -755,6 +777,7 @@
         filterState.owner = "";
         filterState.unestimated = false;
         filterState.hot = false;
+        filterState.stale = false;
         filterState.risks = false;
         search.value = "";
         ownerSel.value = "";
@@ -763,6 +786,12 @@
       bar.appendChild(clearBtn);
 
       header.parentNode.insertBefore(bar, scrollEl);
+
+      var drawer = document.createElement("section");
+      drawer.className = "rm-workload";
+      drawer.id = "rm-workload-drawer";
+      drawer.hidden = true;
+      header.parentNode.insertBefore(drawer, scrollEl);
     }
   }
 
@@ -851,6 +880,32 @@
     return { total: total, done: done, openDays: openDays };
   }
 
+  function formatUtcDay(epochSec) {
+    var d = new Date(Number(epochSec) * 1000);
+    if (isNaN(d.getTime())) {
+      return "";
+    }
+    var mm = String(d.getUTCMonth() + 1);
+    var dd = String(d.getUTCDate());
+    return d.getUTCFullYear() + "-" + (mm.length < 2 ? "0" + mm : mm) + "-" + (dd.length < 2 ? "0" + dd : dd);
+  }
+
+  function staleDaysForTask(task) {
+    if (!task || task.isRoot || task.locked || isClosed(task) || task.hasRoadmap) {
+      return 0;
+    }
+    var mod = Number(task.dateModified || 0);
+    if (!mod || !isFinite(mod)) {
+      return 0;
+    }
+    var ageDays = Math.floor((Date.now() / 1000 - mod) / 86400);
+    return ageDays >= 14 ? ageDays : 0;
+  }
+
+  function isTaskStale(task) {
+    return staleDaysForTask(task) >= 14;
+  }
+
   function isTaskUnestimated(task) {
     return !!task && !task.isRoot && !task.locked && !isClosed(task) && !task.hasRoadmap && !task.fibonacci;
   }
@@ -881,6 +936,7 @@
       || filterState.owner
       || filterState.unestimated
       || filterState.hot
+      || filterState.stale
       || filterState.risks
     );
   }
@@ -917,6 +973,9 @@
     if (filterState.hot && !isTaskHot(task)) {
       return false;
     }
+    if (filterState.stale && !isTaskStale(task)) {
+      return false;
+    }
     if (filterState.risks && !isTaskRisk(task)) {
       return false;
     }
@@ -929,6 +988,7 @@
     var openDays = 0;
     var unest = 0;
     var hot = 0;
+    var staleCount = 0;
     var riskTasks = 0;
     var backTasks = 0;
     var overdue = 0;
@@ -963,6 +1023,9 @@
       }
       if (isTaskHot(t)) {
         hot++;
+      }
+      if (isTaskStale(t)) {
+        staleCount++;
       }
       if (backwardDepsForTask(t).length > 0) {
         backTasks++;
@@ -1036,6 +1099,9 @@
         rPill.addEventListener("click", function () {
           filterState.risks = !filterState.risks;
           render();
+          if (filterState.risks) {
+            window.setTimeout(scrollToFirstFilterMatch, 20);
+          }
         });
         healthEl.appendChild(rPill);
       }
@@ -1074,6 +1140,12 @@
       chipHot.textContent = "Hot / Blocked (" + hot + ")";
       chipHot.className = "rm-fchip" + (filterState.hot ? " on" : "");
     }
+    var chipStale = document.getElementById("rm-chip-stale");
+    if (chipStale) {
+      chipStale.textContent = "Stale (" + staleCount + ")";
+      chipStale.className = "rm-fchip" + (staleCount > 0 ? " is-stale" : "") + (filterState.stale ? " on" : "");
+      chipStale.title = "Open tasks with no updates in 14+ days";
+    }
     var chipRisks = document.getElementById("rm-chip-risks");
     if (chipRisks) {
       chipRisks.textContent = "Risks (" + riskTasks + ")";
@@ -1087,6 +1159,299 @@
     if (clearBtn) {
       clearBtn.hidden = !active;
     }
+  }
+
+  function toggleWorkloadDrawer() {
+    workloadOpen = !workloadOpen;
+    var btn = document.getElementById("rm-workload");
+    if (btn) {
+      btn.className = "rm-text" + (workloadOpen ? " is-active" : "");
+    }
+    var drawer = document.getElementById("rm-workload-drawer");
+    if (drawer) {
+      drawer.hidden = !workloadOpen;
+    }
+    if (workloadOpen) {
+      renderWorkloadDrawer();
+    }
+    window.setTimeout(drawLines, 40);
+  }
+
+  function renderWorkloadDrawer() {
+    var drawer = document.getElementById("rm-workload-drawer");
+    if (!drawer || !workloadOpen) {
+      return;
+    }
+    var names = releaseNames();
+    var relCols = [];
+    var hasUnplannedOpen = false;
+    var openByRel = {};
+    var i;
+    var t;
+    for (i = 0; i < DATA.tasks.length; i++) {
+      t = DATA.tasks[i];
+      if (t.isRoot || t.locked || isClosed(t) || t.hasRoadmap) {
+        continue;
+      }
+      var r = primaryRelease(t) || "";
+      if (!r) {
+        hasUnplannedOpen = true;
+      }
+      openByRel[r] = (openByRel[r] || 0) + 1;
+    }
+    if (hasUnplannedOpen) {
+      relCols.push({ key: "", label: "No release", kind: "none", capacity: null });
+    }
+    for (i = 0; i < names.length; i++) {
+      var rName = names[i];
+      var rKind = releaseKind(rName);
+      if (rKind === "current" || rKind === "future" || openByRel[rName]) {
+        relCols.push({ key: rName, label: rName, kind: rKind, capacity: releaseCapacity(rName) });
+      }
+    }
+
+    var rowsByOwner = {};
+    var relTotals = {};
+    var grandOpen = 0;
+    var grandDays = 0;
+    var grandUnest = 0;
+    for (i = 0; i < DATA.tasks.length; i++) {
+      t = DATA.tasks[i];
+      if (t.isRoot || t.locked || isClosed(t) || t.hasRoadmap) {
+        continue;
+      }
+      var oKey = t.owner ? t.owner : "__none__";
+      if (!rowsByOwner[oKey]) {
+        rowsByOwner[oKey] = {
+          key: oKey,
+          label: t.owner ? ("@" + t.owner) : "(unassigned)",
+          unassigned: !t.owner,
+          open: 0,
+          days: 0,
+          unest: 0,
+          byRel: {}
+        };
+      }
+      var oRow = rowsByOwner[oKey];
+      var rk = primaryRelease(t) || "";
+      if (!oRow.byRel[rk]) {
+        oRow.byRel[rk] = { open: 0, days: 0, unest: 0 };
+      }
+      var dVal = t.fibonacci ? Number(t.fibonacci) : 0;
+      oRow.open++;
+      oRow.days += dVal;
+      oRow.byRel[rk].open++;
+      oRow.byRel[rk].days += dVal;
+      grandOpen++;
+      grandDays += dVal;
+      if (!relTotals[rk]) {
+        relTotals[rk] = { open: 0, days: 0, unest: 0 };
+      }
+      relTotals[rk].open++;
+      relTotals[rk].days += dVal;
+      if (!dVal) {
+        oRow.unest++;
+        oRow.byRel[rk].unest++;
+        relTotals[rk].unest++;
+        grandUnest++;
+      }
+    }
+
+    var ownerRows = Object.keys(rowsByOwner).map(function (k) { return rowsByOwner[k]; });
+    ownerRows.sort(function (a, b) {
+      if (b.days !== a.days) {
+        return b.days - a.days;
+      }
+      if (b.open !== a.open) {
+        return b.open - a.open;
+      }
+      if (a.unassigned !== b.unassigned) {
+        return a.unassigned ? -1 : 1;
+      }
+      return a.label < b.label ? -1 : (a.label > b.label ? 1 : 0);
+    });
+
+    drawer.innerHTML = "";
+    var head = document.createElement("div");
+    head.className = "rm-wl-head";
+    var title = document.createElement("div");
+    title.className = "rm-wl-title";
+    title.textContent = "Owner Workload \u00b7 open days by release";
+    var hint = document.createElement("span");
+    hint.className = "rm-wl-hint";
+    hint.textContent = "Click any owner to filter the board";
+    title.appendChild(hint);
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "rm-wl-close";
+    closeBtn.textContent = "\u00d7";
+    closeBtn.title = "Close workload breakdown (W)";
+    closeBtn.addEventListener("click", toggleWorkloadDrawer);
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+    drawer.appendChild(head);
+
+    if (!ownerRows.length) {
+      var noneMsg = document.createElement("div");
+      noneMsg.className = "rm-wl-empty";
+      noneMsg.textContent = "No open tasks on this roadmap.";
+      drawer.appendChild(noneMsg);
+      return;
+    }
+
+    var wrap = document.createElement("div");
+    wrap.className = "rm-wl-table-wrap";
+    var tbl = document.createElement("table");
+    tbl.className = "rm-wl-table";
+    var thead = document.createElement("thead");
+    var hr = document.createElement("tr");
+    var thOwner = document.createElement("th");
+    thOwner.textContent = "Owner";
+    hr.appendChild(thOwner);
+    var thOpen = document.createElement("th");
+    thOpen.className = "num";
+    thOpen.textContent = "Open";
+    hr.appendChild(thOpen);
+    var thTotal = document.createElement("th");
+    thTotal.className = "num";
+    thTotal.textContent = "Total Days";
+    hr.appendChild(thTotal);
+    for (i = 0; i < relCols.length; i++) {
+      var thR = document.createElement("th");
+      thR.className = "num rm-wl-rel-" + relCols[i].kind;
+      thR.textContent = relCols[i].label;
+      if (relCols[i].capacity) {
+        var capSub = document.createElement("span");
+        capSub.className = "rm-wl-cap";
+        capSub.textContent = "/" + relCols[i].capacity + "d";
+        thR.appendChild(capSub);
+      }
+      hr.appendChild(thR);
+    }
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = document.createElement("tbody");
+    for (i = 0; i < ownerRows.length; i++) {
+      (function (o) {
+        var tr = document.createElement("tr");
+        var isSel = filterState.owner === o.key;
+        if (o.unassigned) {
+          tr.className = "is-unassigned" + (isSel ? " is-selected" : "");
+        } else if (isSel) {
+          tr.className = "is-selected";
+        }
+        tr.setAttribute("data-owner", o.key);
+
+        var tdName = document.createElement("td");
+        var ownerBtn = document.createElement("button");
+        ownerBtn.type = "button";
+        ownerBtn.className = "rm-wl-owner" + (o.unassigned ? " is-unassigned" : "") + (isSel ? " is-selected" : "");
+        ownerBtn.textContent = o.label;
+        ownerBtn.title = isSel ? "Clear owner filter" : ("Filter board to " + o.label);
+        ownerBtn.addEventListener("click", function () {
+          filterState.owner = (filterState.owner === o.key) ? "" : o.key;
+          var sel = document.getElementById("rm-owner-filter");
+          if (sel) {
+            sel.value = filterState.owner;
+          }
+          render();
+          if (filterState.owner) {
+            window.setTimeout(scrollToFirstFilterMatch, 20);
+          }
+        });
+        tdName.appendChild(ownerBtn);
+        tr.appendChild(tdName);
+
+        var tdOpen = document.createElement("td");
+        tdOpen.className = "num";
+        tdOpen.textContent = String(o.open);
+        tr.appendChild(tdOpen);
+
+        var tdDays = document.createElement("td");
+        tdDays.className = "num rm-wl-strong";
+        tdDays.textContent = o.days + "d";
+        if (o.unest > 0) {
+          var uTag = document.createElement("span");
+          uTag.className = "rm-wl-unest";
+          uTag.textContent = " +" + o.unest + "?";
+          uTag.title = o.unest + " unestimated open " + (o.unest === 1 ? "task" : "tasks");
+          tdDays.appendChild(uTag);
+        }
+        tr.appendChild(tdDays);
+
+        for (var c = 0; c < relCols.length; c++) {
+          var colDef = relCols[c];
+          var cell = o.byRel[colDef.key];
+          var td = document.createElement("td");
+          td.className = "num";
+          if (!cell || (!cell.days && !cell.open)) {
+            td.className += " is-empty";
+            td.textContent = "\u2014";
+          } else {
+            var cap = colDef.capacity;
+            var ratio = cap ? (cell.days / cap) : 0;
+            if (cap && cell.days > cap) {
+              td.className += " is-over";
+            } else if (cap && ratio >= 0.6) {
+              td.className += " is-heavy";
+            }
+            var mainSpan = document.createElement("span");
+            mainSpan.textContent = cell.days ? (cell.days + "d") : "0d";
+            td.appendChild(mainSpan);
+            if (cell.unest > 0) {
+              var cu = document.createElement("span");
+              cu.className = "rm-wl-unest";
+              cu.textContent = " +" + cell.unest + "?";
+              cu.title = cell.unest + " unestimated in " + colDef.label;
+              td.appendChild(cu);
+            }
+            if (cap && cell.days > 0) {
+              var bar = document.createElement("span");
+              bar.className = "rm-wl-bar";
+              var fill = document.createElement("i");
+              fill.style.width = Math.min(100, Math.round(ratio * 100)) + "%";
+              bar.appendChild(fill);
+              td.appendChild(bar);
+            }
+          }
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      })(ownerRows[i]);
+    }
+    tbl.appendChild(tbody);
+
+    var tfoot = document.createElement("tfoot");
+    var fr = document.createElement("tr");
+    var ftLabel = document.createElement("th");
+    ftLabel.textContent = "Total";
+    fr.appendChild(ftLabel);
+    var ftOpen = document.createElement("th");
+    ftOpen.className = "num";
+    ftOpen.textContent = String(grandOpen);
+    fr.appendChild(ftOpen);
+    var ftDays = document.createElement("th");
+    ftDays.className = "num";
+    ftDays.textContent = grandDays + "d" + (grandUnest ? (" (+" + grandUnest + "?)") : "");
+    fr.appendChild(ftDays);
+    for (i = 0; i < relCols.length; i++) {
+      var colD = relCols[i];
+      var tot = relTotals[colD.key] || { open: 0, days: 0, unest: 0 };
+      var ft = document.createElement("th");
+      ft.className = "num";
+      var overAmt = (colD.capacity && tot.days > colD.capacity) ? (tot.days - colD.capacity) : 0;
+      if (overAmt > 0) {
+        ft.className += " is-over";
+      }
+      ft.textContent = tot.days + "d" + (overAmt > 0 ? (" (+" + overAmt + "d)") : "");
+      fr.appendChild(ft);
+    }
+    tfoot.appendChild(fr);
+    tbl.appendChild(tfoot);
+
+    wrap.appendChild(tbl);
+    drawer.appendChild(wrap);
   }
 
   function clearSpotlight() {
@@ -1186,6 +1551,7 @@
         : "No release tag on this roadmap";
     }
     computeBoardHealthAndFilters();
+    renderWorkloadDrawer();
     board.innerHTML = "";
     var names = releaseNames();
     var unplanned = tasksIn(null);
@@ -1329,9 +1695,30 @@
         event.stopPropagation();
         filterState.unestimated = !filterState.unestimated;
         render();
+        if (filterState.unestimated) {
+          window.setTimeout(scrollToFirstFilterMatch, 20);
+        }
       });
       meta.appendChild(unestBtn);
     }
+    //<edit>
+    if (canEdit() && release && kind === "past" && open > 0) {
+      var carryTarget = carryoverTargetRelease();
+      if (carryTarget && carryTarget !== release) {
+        var carryBtn = document.createElement("button");
+        carryBtn.type = "button";
+        carryBtn.className = "rm-carry-pill";
+        carryBtn.textContent = "\u21aa Move " + open + " to " + carryTarget;
+        carryBtn.title = "Move all " + open + " open " + (open === 1 ? "task" : "tasks")
+          + " from " + release + " to current release " + carryTarget;
+        carryBtn.addEventListener("click", function (event) {
+          event.stopPropagation();
+          carryoverRelease(release, carryTarget);
+        });
+        meta.appendChild(carryBtn);
+      }
+    }
+    //</edit>
     head.appendChild(meta);
     if (capacity) {
       var meter = document.createElement("div");
@@ -1502,6 +1889,12 @@
     if (backDeps.length) {
       cls += " rm-back-dep";
     }
+    var staleDays = staleDaysForTask(task);
+    if (staleDays >= 30) {
+      cls += " rm-stale rm-stale-old";
+    } else if (staleDays >= 14) {
+      cls += " rm-stale";
+    }
     if (activeFilterMatches) {
       cls += activeFilterMatches[task.id] ? " is-match" : " is-dim";
     }
@@ -1570,6 +1963,13 @@
       bBadge.textContent = "\u26a0 Back dep";
       bBadge.title = backDeps.map(function (d) { return d.text; }).join("\n");
       idrow.appendChild(bBadge);
+    }
+    if (staleDays >= 14) {
+      var sBadge = document.createElement("span");
+      sBadge.className = "rm-stale-badge" + (staleDays >= 30 ? " is-old" : "");
+      sBadge.textContent = "\u23f3 " + staleDays + "d";
+      sBadge.title = "No updates for " + staleDays + " days (last modified " + formatUtcDay(task.dateModified) + ")";
+      idrow.appendChild(sBadge);
     }
     var fold = null;
     if (sameColumnKids(task)) {
@@ -2008,6 +2408,18 @@
           }
           openPhabricator("/roadmap/dialog/capacity/?" + qs);
         });
+      }
+      if (release && releaseKind(release) === "past") {
+        var spill = openSpilloverTasks(release);
+        var carryTarget = carryoverTargetRelease();
+        if (spill.length && carryTarget && carryTarget !== release) {
+          addItem(
+            iconRelease(),
+            "Move " + spill.length + " open " + (spill.length === 1 ? "task" : "tasks") + " to " + carryTarget,
+            function () {
+              carryoverRelease(release, carryTarget);
+            });
+        }
       }
       addItem(iconPlus(), "Add task", function () {
         openAddTask(null, release);
@@ -2704,6 +3116,72 @@
       render();
     });
   }
+
+  function carryoverTargetRelease() {
+    var cur = currentReleases();
+    return cur.length ? cur[0] : null;
+  }
+
+  function openSpilloverTasks(release) {
+    var out = [];
+    if (!release) {
+      return out;
+    }
+    var i;
+    var t;
+    for (i = 0; i < DATA.tasks.length; i++) {
+      t = DATA.tasks[i];
+      if (t.isRoot || t.locked || isClosed(t)) {
+        continue;
+      }
+      if (primaryRelease(t) === release) {
+        out.push(t);
+      }
+    }
+    return out;
+  }
+
+  function carryoverRelease(fromRelease, toRelease) {
+    if (!fromRelease || !toRelease || fromRelease === toRelease) {
+      return;
+    }
+    var moving = openSpilloverTasks(fromRelease);
+    if (!moving.length) {
+      return;
+    }
+    var snapshots = [];
+    var i;
+    for (i = 0; i < moving.length; i++) {
+      snapshots.push({
+        task: moving[i],
+        previousReleases: (moving[i].releases || []).slice()
+      });
+      moving[i].releases = [toRelease];
+    }
+    delete collapsedColumns[toRelease];
+    pendingFlash = moving[0].id;
+    persistFolds();
+    render();
+    ping("Moving " + moving.length + (moving.length === 1 ? " open task" : " open tasks") + " to " + toRelease + "\u2026");
+    write({
+      action: "carryover",
+      fromRelease: fromRelease,
+      toRelease: toRelease,
+      items: snapshots.map(function (s) {
+        return { taskId: s.task.id, previousReleases: s.previousReleases };
+      })
+    }, function () {
+      for (var j = 0; j < snapshots.length; j++) {
+        snapshots[j].task.releases = snapshots[j].previousReleases;
+      }
+      render();
+    });
+    window.setTimeout(function () {
+      for (var k = 0; k < moving.length; k++) {
+        flashCard(moving[k].id);
+      }
+    }, 80);
+  }
   //</edit>
 
   function openPanel(task) {
@@ -2737,6 +3215,11 @@
     panel.appendChild(row("Points", task.points ? String(task.points) : "—"));
     panel.appendChild(row(daysLabel(), task.fibonacci ? String(task.fibonacci) : "—"));
     panel.appendChild(row("Deadline", task.due || "No deadline field"));
+    if (task.dateModified) {
+      var ageDays = Math.max(0, Math.floor((Date.now() / 1000 - Number(task.dateModified)) / 86400));
+      var ageLabel = ageDays === 0 ? "today" : (ageDays === 1 ? "1 day ago" : (ageDays + " days ago"));
+      panel.appendChild(row("Last updated", formatUtcDay(task.dateModified) + " (" + ageLabel + ")"));
+    }
     if (task.hasRoadmap) {
       panel.appendChild(row("Nested roadmap", "This task has its own RoadmapPhabricatorRender. Its subtasks are on this board."));
     }
@@ -2918,6 +3401,13 @@
     window.setTimeout(function () {
       flashCard(id);
     }, 60);
+  }
+
+  function scrollToFirstFilterMatch() {
+    var first = board.querySelector(".rm-card.is-match");
+    if (first) {
+      revealCard(first);
+    }
   }
 
   function flashCard(id) {
@@ -3420,6 +3910,35 @@
   }
 
   function conduitWrite(payload) {
+    if (payload && payload.action === "carryover") {
+      var items = payload.items || [];
+      if (!items.length) {
+        return Promise.resolve();
+      }
+      var chain = Promise.resolve();
+      for (var ci = 0; ci < items.length; ci++) {
+        (function (item) {
+          chain = chain.then(function () {
+            var task = taskById(item.taskId);
+            if (!task) {
+              return null;
+            }
+            var saved = task.releases;
+            task.releases = item.previousReleases || saved;
+            var txns = moveTransactions(task, payload.toRelease);
+            task.releases = saved;
+            if (!txns.length) {
+              return null;
+            }
+            return conduit("maniphest.edit", {
+              objectIdentifier: task.phid,
+              transactions: txns
+            });
+          });
+        })(items[ci]);
+      }
+      return chain;
+    }
     var req = buildConduitRequest(payload);
     if (!req) {
       return Promise.reject(new Error("Unknown action"));

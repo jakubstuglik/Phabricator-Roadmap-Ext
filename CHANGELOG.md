@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-29
+
+### Added
+- **1-Click "Carry Over Spillover" Action on Past Releases:** Past release bands that still contain open tasks now offer a **`↪ Move N to <current>`** pill button in the band header and a **`Move N open tasks to <current>`** release-band context menu item (backed by `RoadmapGraph::carryover()` / `action: "carryover"` in Phabricator embedded mode, Conduit batch moves in Chrome extension mode, and sequential Conduit moves in standalone `--edit` mode).
+- **Owner Workload Breakdown Drawer (`Workload` / `W`):** Toggleable in-board matrix showing open task count and open Fibonacci days per owner (including `(unassigned)`) across every active release, with proportional release-capacity load bars, overload/unestimated indicators, and 1-click owner filtering directly from any row. Available in all modes including view-only snapshots.
+- **Aging / Stale Task Indicator (`⏳ Nd` + `Stale` filter chip):** Exposes `dateModified` across PHP, CLI, and Chrome extension graph loaders (kept `null` for `LOCKED` tasks), flags open tasks untouched for 14+ days (`⏳ Nd`, stronger accent at 30+ days), adds a **`Stale (N)`** filter chip with auto-unfold, and displays `Last updated` inside the `+` task details panel.
+- **Auto-Scroll to Matching Card on Filter Activation:** Enabling **Risks**, **Stale**, **Unestimated**, **Hot / Blocked**, or selecting an owner now smoothly scrolls both vertically and horizontally to bring the first matching card into view below the sticky column header.
+
+### Fixed
+- **Canonical Apache-2.0 `LICENSE` text:** Replaced `LICENSE` with GitHub's verbatim Apache License 2.0 text so GitHub's Licensee detector displays `Apache-2.0 license` in the repository About sidebar.
+
 ## [1.1.0] - 2026-11-29
 
 ### Added

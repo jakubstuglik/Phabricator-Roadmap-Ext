@@ -323,6 +323,7 @@ final class RoadmapConduit {
         'points' => isset($task['points']) ? $task['points'] : null,
         'due' => $due ? gmdate('Y-m-d', $due) : null,
         'dueEpoch' => $due,
+        'dateModified' => (!$is_locked && !empty($task['dateModified'])) ? (int)$task['dateModified'] : null,
         'fibonacci' => roadmap_aux_number(
           isset($task['auxiliary']) ? $task['auxiliary'] : array(),
           'fibonacci',

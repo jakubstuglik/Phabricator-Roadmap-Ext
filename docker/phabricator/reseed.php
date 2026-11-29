@@ -115,6 +115,24 @@ foreach ($priority_by_title as $priority_title => $priority_value) {
   }
 }
 
+$stale_days_by_title = array(
+  'Q Session expiry' => 38,
+  'Q List pagination' => 22,
+  'Q Dry run' => 19,
+);
+foreach ($stale_days_by_title as $stale_title => $days_ago) {
+  $stale_task = id(new ManiphestTask())->loadOneWhere('title = %s', $stale_title);
+  if ($stale_task) {
+    $ts = time() - ($days_ago * 86400);
+    queryfx(
+      $stale_task->establishConnection('w'),
+      'UPDATE %T SET dateModified = %d WHERE id = %d',
+      $stale_task->getTableName(),
+      $ts,
+      $stale_task->getID());
+  }
+}
+
 file_put_contents('/opt/roadmap-out/root-task.txt', 'T'.$root->getID()."\n");
 echo "Root T{$root->getID()} Quality program. Session expiry T{$expiry->getID()} stays open in 2.110.\n";
 

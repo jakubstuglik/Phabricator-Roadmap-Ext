@@ -813,6 +813,7 @@
         points: task.points !== undefined ? task.points : null,
         due: due ? formatUtcDate(due) : null,
         dueEpoch: due,
+        dateModified: (!isLocked && task.dateModified) ? Number(task.dateModified) : null,
         fibonacci: auxNumber(task.auxiliary, "fibonacci", daysField),
         hasRoadmap: !isLocked && !!task.description && hasTrigger(task.description),
         releases: rels,
@@ -959,6 +960,42 @@
           objectIdentifier: mt.phid,
           transactions: moveTxns
         });
+      }
+    } else if (action === "carryover") {
+      var fromRel = String(payload.fromRelease || "").trim();
+      var toRel = String(payload.toRelease || "").trim();
+      if (!fromRel || !toRel) {
+        throw new Error("Both source and target releases are required.");
+      }
+      if (fromRel !== toRel) {
+        var targetExists = false;
+        for (var cr = 0; cr < graph.releases.length; cr++) {
+          if (graph.releases[cr].name === toRel) {
+            targetExists = true;
+            break;
+          }
+        }
+        if (!targetExists) {
+          throw new Error("Unknown release: " + toRel);
+        }
+        for (var ci = 0; ci < graph.tasks.length; ci++) {
+          var ctTask = graph.tasks[ci];
+          if (ctTask.isRoot || ctTask.locked || ctTask.closed) {
+            continue;
+          }
+          var ctRels = ctTask.releases || [];
+          var ctPrimary = ctRels.length ? ctRels[ctRels.length - 1] : null;
+          if (ctPrimary !== fromRel) {
+            continue;
+          }
+          var carryTxns = buildReleaseTransactions(ctTask, toRel, graph.releases);
+          if (carryTxns.length) {
+            await call("maniphest.edit", {
+              objectIdentifier: ctTask.phid,
+              transactions: carryTxns
+            });
+          }
+        }
       }
     } else if (action === "place") {
       var pt = taskById[payload.taskId];

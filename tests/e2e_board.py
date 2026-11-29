@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -650,12 +651,12 @@ def run_standalone_tests(browser):
         "releases": ["2.120"], "subtaskIds": [], "parentIds": [12],
         "uri": "https://phab.example/T14", "isRoot": False, "locked": False,
     })
-    # Also add an open spillover risk task inside folded past release 2.110
+    # Also add an open spillover risk task inside folded past release 2.110 (35 days stale!)
     data_v2["tasks"].append({
         "id": 15, "phid": "PHID-TASK-15", "monogram": "T15", "title": "Past Release Spillover",
         "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
         "priority": "High", "priorityValue": 80, "points": None, "due": None,
-        "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+        "dueEpoch": None, "dateModified": int(time.time()) - 35 * 86400, "fibonacci": 2, "hasRoadmap": False,
         "releases": ["2.110"], "subtaskIds": [], "parentIds": [1],
         "uri": "https://phab.example/T15", "isRoot": False, "locked": False,
     })
@@ -723,6 +724,74 @@ def run_standalone_tests(browser):
     t_assert(
         page.locator('.rm-col[data-release="2.110"].is-folded').count() == 1,
         "Clearing Risks filter must re-fold past release 2.110 automatically",
+    )
+
+    # Stale / aging task indicator (T15 untouched 35d): chip auto-unfolds 2.110, badge shows 35d, panel shows Last updated
+    t_assert(
+        "Stale (1)" in (page.locator("#rm-chip-stale").text_content() or ""),
+        "Stale filter chip shows count of stale open tasks (14+ days)",
+    )
+    page.locator("#rm-chip-stale").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-col[data-release="2.110"].is-folded').count() == 0
+        and page.locator('.rm-card[data-id="15"].is-match .rm-stale-badge.is-old').count() == 1,
+        "Stale filter auto-unfolds 2.110 and displays aged 30+d stale badge on T15",
+    )
+    page.locator('.rm-card[data-id="15"] .rm-more').click()
+    page.wait_for_timeout(100)
+    t_assert(
+        "Last updated" in (page.locator("#rm-panel").text_content() or "")
+        and "35 days ago" in (page.locator("#rm-panel").text_content() or ""),
+        "Details panel displays Last updated timestamp and age in days",
+    )
+    page.locator("#rm-panel button", has_text="Close").click()
+    page.locator("#rm-filter-clear").click()
+    page.wait_for_timeout(150)
+
+    # Owner Workload Breakdown drawer: opens via #rm-workload, shows owners & unassigned, 1-click filters board
+    page.locator("#rm-workload").click()
+    page.wait_for_timeout(120)
+    wl_txt = page.locator("#rm-workload-drawer").text_content() or ""
+    t_assert(
+        page.locator("#rm-workload-drawer").is_visible()
+        and "(unassigned)" in wl_txt
+        and "@alice" in wl_txt,
+        f"Workload drawer opens and lists assigned and unassigned owners (got {wl_txt[:120]!r})",
+    )
+    page.locator('#rm-workload-drawer tr[data-owner="__none__"] .rm-wl-owner').click()
+    page.wait_for_timeout(120)
+    t_assert(
+        page.locator('.rm-card[data-id="14"].is-match').count() == 1
+        and page.locator('.rm-card[data-id="12"].is-match').count() == 1
+        and page.locator('.rm-card[data-id="11"].is-dim').count() == 1,
+        "Clicking (unassigned) in Workload drawer filters board to unassigned tasks",
+    )
+    page.locator('#rm-workload-drawer tr[data-owner="__none__"] .rm-wl-owner').click()
+    page.locator("#rm-workload").click()
+    page.wait_for_timeout(120)
+    t_assert(page.locator("#rm-workload-drawer").is_hidden(), "Clicking Workload button again closes drawer")
+
+    # 1-Click Carry Over Spillover on past release 2.110 -> moves T15 to current release 2.120
+    page.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-chev').click()
+    page.wait_for_timeout(150)
+    carry_pill = page.locator('.rm-col[data-release="2.110"] .rm-carry-pill')
+    t_assert(
+        carry_pill.count() == 1 and "Move 1 to 2.120" in (carry_pill.text_content() or ""),
+        "Past release 2.110 with 1 open task displays Move 1 to 2.120 carryover pill",
+    )
+    page.locator('.rm-col[data-release="2.110"] .rm-col-head').click(button="right")
+    page.wait_for_timeout(100)
+    t_assert(
+        page.locator('#rm-menu button', has_text="Move 1 open task to 2.120").count() == 1,
+        "Past release 2.110 context menu offers Move 1 open task to 2.120",
+    )
+    page.locator('#rm-menu button', has_text="Move 1 open task to 2.120").click()
+    page.wait_for_timeout(200)
+    t_assert(
+        page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="15"]').count() == 1
+        and page.locator('.rm-col[data-release="2.110"] .rm-carry-pill').count() == 0,
+        "Carryover action moves T15 from 2.110 to 2.120 and clears spillover button on 2.110",
     )
 
     # Inline 2-click Fibonacci estimator on unestimated T14 (+d -> 8)
@@ -1117,6 +1186,41 @@ def run_live_tests(browser):
     t_assert(
         restore_info.value.status == 200 and restore_info.value.json().get("ok") is True,
         "Live 2-click inline Fibonacci estimator restores original value cleanly",
+    )
+
+    # 8. Live Owner Workload drawer opens and lists @admin workload across active releases
+    frame_back.locator("#rm-workload").click()
+    page.wait_for_timeout(150)
+    live_wl = frame_back.locator("#rm-workload-drawer").text_content() or ""
+    t_assert(
+        frame_back.locator("#rm-workload-drawer").is_visible() and "@admin" in live_wl and "2.120" in live_wl,
+        f"Live Workload drawer must display @admin open days across releases (got {live_wl[:120]!r})",
+    )
+    frame_back.locator("#rm-workload").click()
+    page.wait_for_timeout(100)
+
+    # 9. Live 1-click Carry Over Spillover on past release 2.110 moves open task to 2.120 via carryover API and restores cleanly
+    frame_back.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-chev').click()
+    page.wait_for_timeout(200)
+    spill_card_id = frame_back.locator('.rm-col[data-release="2.110"] .rm-card').first.get_attribute("data-id")
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as carry_resp:
+        frame_back.locator('.rm-col[data-release="2.110"] .rm-carry-pill').click()
+    carry_json = carry_resp.value.json()
+    page.wait_for_timeout(250)
+    t_assert(
+        carry_resp.value.status == 200
+        and carry_json.get("ok") is True
+        and frame_back.locator(f'.rm-col[data-release="2.120"] .rm-card[data-id="{spill_card_id}"]').count() == 1,
+        f"Live Carryover button must move T{spill_card_id} from 2.110 to 2.120 via carryover API",
+    )
+    # Restore T{spill_card_id} cleanly back to 2.110
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as move_back:
+        frame_back.locator(f'.rm-card[data-id="{spill_card_id}"]').click(button="right")
+        frame_back.locator('#rm-menu button', has_text="Set release").click()
+        frame_back.locator('#rm-menu button', has_text="2.110").click()
+    t_assert(
+        move_back.value.status == 200 and move_back.value.json().get("ok") is True,
+        f"Live carryover cleanup restores T{spill_card_id} back to 2.110",
     )
 
     page.screenshot(path=str(SHOTS_DIR / "live-board.png"))

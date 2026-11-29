@@ -212,6 +212,85 @@ async function run() {
     assert.deepStrictEqual(kept, ["PHID-TASK-EXTERNAL", "PHID-TASK-NEW-PARENT"]);
   });
 
+  await test("loadRoadmapGraph exposes dateModified only on visible tasks and carryover moves only open past tasks", async function () {
+    var edited = [];
+    var tasksByPhid = {
+      "PHID-TASK-1": {
+        id: "1", phid: "PHID-TASK-1", title: "Root", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", dateModified: "1700000000",
+        projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: ["PHID-TASK-2", "PHID-TASK-3", "PHID-TASK-LOCKED"],
+        auxiliary: {}, description: "RoadmapPhabricatorRender releases:2.#"
+      },
+      "PHID-TASK-2": {
+        id: "2", phid: "PHID-TASK-2", title: "Open Past Spillover", status: "open", statusName: "Open",
+        isClosed: false, priority: "High", dateModified: "1690000000",
+        projectPHIDs: ["PHID-PROJ-2110"], dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-3": {
+        id: "3", phid: "PHID-TASK-3", title: "Closed Past Task", status: "resolved", statusName: "Resolved",
+        isClosed: true, priority: "Normal", dateModified: "1690000000",
+        projectPHIDs: ["PHID-PROJ-2110"], dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      }
+    };
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query") {
+        var out = {};
+        if (params.ids) {
+          Object.keys(tasksByPhid).forEach(function (k) {
+            if (params.ids.indexOf(Number(tasksByPhid[k].id)) !== -1) { out[k] = tasksByPhid[k]; }
+          });
+        } else if (params.phids) {
+          params.phids.forEach(function (p) { if (tasksByPhid[p]) { out[p] = tasksByPhid[p]; } });
+        }
+        return out;
+      }
+      if (method === "phid.query") {
+        return { "PHID-TASK-LOCKED": { phid: "PHID-TASK-LOCKED", name: "T99", uri: "https://phab.example/T99" } };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-2110": { phid: "PHID-PROJ-2110", name: "2.110" },
+            "PHID-PROJ-2120": { phid: "PHID-PROJ-2120", name: "2.120" }
+          }
+        };
+      }
+      if (method === "user.query") { return []; }
+      if (method === "project.search") {
+        return {
+          data: [
+            { phid: "PHID-PROJ-2110", fields: { name: "2.110" } },
+            { phid: "PHID-PROJ-2120", fields: { name: "2.120" } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "maniphest.edit") {
+        edited.push(params);
+        if (params.objectIdentifier === "PHID-TASK-2") {
+          tasksByPhid["PHID-TASK-2"].projectPHIDs = ["PHID-PROJ-2120"];
+        }
+        return { object: { phid: params.objectIdentifier } };
+      }
+      return {};
+    };
+
+    var g1 = await cg.loadRoadmapGraph(mockCall, 1, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+    var t2 = g1.tasks.find(function (t) { return t.id === 2; });
+    var tLocked = g1.tasks.find(function (t) { return t.id === 99; });
+    assert.strictEqual(t2.dateModified, 1690000000);
+    assert.strictEqual(tLocked.dateModified, null);
+
+    var res = await cg.applyMutation(mockCall, 1, {
+      action: "carryover", fromRelease: "2.110", toRelease: "2.120"
+    }, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+    assert.strictEqual(edited.length, 1);
+    assert.strictEqual(edited[0].objectIdentifier, "PHID-TASK-2");
+    var t2After = res.graph.tasks.find(function (t) { return t.id === 2; });
+    assert.deepStrictEqual(t2After.releases, ["2.120"]);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }
