@@ -56,6 +56,7 @@ def build_fixture_html(data, editable=True):
         '<button type="button" id="rm-fold" class="rm-text">First level</button>'
         '<button type="button" id="rm-unfold" class="rm-text">Unfold all</button>'
         '<button type="button" id="rm-enlarge" class="rm-icon"></button>'
+        '<button type="button" id="rm-fullscreen" class="rm-text" hidden>F11</button>'
         '</div></header>'
         '<div class="rm-scroll"><div class="rm-board" id="rm-board"></div></div>'
         '<div class="rm-menu" id="rm-menu" hidden></div>'
@@ -74,6 +75,7 @@ def sample_fixture_data(editable=True):
         "rootId": 1,
         "api": None,
         "csrf": None,
+        "generatedAt": "2026-11-29T12:00:00Z",
         "conduit": {
             "endpoint": "https://phab.example",
             "token": "api-test-token",
@@ -140,6 +142,16 @@ def run_standalone_tests(browser):
     page.set_content(build_fixture_html(sample_fixture_data(editable=False), editable=False))
     page.wait_for_timeout(150)
     t_assert(len(errors) == 0, f"view-only stripped JS runs with zero page errors (got {errors})")
+    t_assert(
+        "Static" in page.title() and "Generated 2026-" in page.title(),
+        f"view-only HTML <title> must indicate static snapshot and generation timestamp (got {page.title()!r})",
+    )
+    t_assert(
+        page.locator(".rm-static-badge").count() == 1
+        and "Static" in (page.locator(".rm-static-badge").text_content() or "")
+        and "Generated 2026-" in (page.locator(".rm-static-badge").text_content() or ""),
+        "view-only HTML header must show Static badge with generation timestamp",
+    )
 
     # Default on fresh load: Open only is active on ALL release bands (including folded past bands)
     only_2120 = page.locator('.rm-col[data-release="2.120"] .rm-col-head button.rm-text')
@@ -208,6 +220,10 @@ def run_standalone_tests(browser):
     page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
     page.wait_for_timeout(150)
     t_assert(len(errors) == 0, f"editable fixture runs with zero page errors (got {errors})")
+    t_assert(
+        page.locator(".rm-static-badge").count() == 0 and "Static" not in page.title(),
+        f"editable standalone HTML must NOT show Static snapshot badge/title (got {page.title()!r})",
+    )
     install_edit_hooks()
 
     # 3a. Edit task URL in standalone mode must include endpoint (not relative /maniphest/...)
@@ -582,6 +598,40 @@ def run_standalone_tests(browser):
         gap_check["gap"] >= 10,
         f"First subtask tile must have a visible gap below its parent tile, not glued (got {gap_check})",
     )
+
+    # 3k. Standalone fullscreen: #rm-fullscreen stays hidden, and Set Fibonacci days modal renders INSIDE fullscreen #rm-app
+    t_assert(
+        page.locator("#rm-fullscreen").is_hidden(),
+        "Standalone HTML must keep #rm-fullscreen hidden (single fullscreen button via #rm-enlarge)",
+    )
+    page.locator("#rm-enlarge").click()
+    page.wait_for_timeout(200)
+    page.locator('.rm-card[data-id="11"]').click(button="right")
+    page.locator('#rm-menu button', has_text="Set Fibonacci days").click()
+    page.wait_for_timeout(150)
+    fs_modal_check = page.evaluate(
+        """() => {
+        const fs = document.fullscreenElement;
+        const backdrop = document.querySelector('.rm-modal-backdrop');
+        const box = document.querySelector('.rm-modal');
+        const r = box ? box.getBoundingClientRect() : null;
+        const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+        return {
+            fsId: fs ? fs.id : null,
+            isInsideFs: !!(fs && backdrop && fs.contains(backdrop)),
+            hitInsideModal: !!(box && hit && box.contains(hit))
+        };
+    }"""
+    )
+    t_assert(
+        fs_modal_check["fsId"] == "rm-app"
+        and fs_modal_check["isInsideFs"]
+        and fs_modal_check["hitInsideModal"],
+        f"Set Fibonacci days modal must be mounted inside #rm-app and interactive in standalone fullscreen (got {fs_modal_check})",
+    )
+    page.locator(".rm-modal button", has_text="Cancel").click()
+    page.evaluate("() => document.exitFullscreen && document.exitFullscreen()")
+    page.wait_for_timeout(150)
     ctx.close()
 
 
@@ -785,6 +835,23 @@ def run_live_tests(browser):
         f"Enlarge must preserve in-memory state like openOnly filter (got {only_after_enlarge!r})",
     )
     page.screenshot(path=str(SHOTS_DIR / "live-enlarged.png"))
+    # While enlarged, opening Set Fibonacci days must appear ON TOP of the enlarged iframe (z-index 9 < 14)
+    frame_after.locator(".rm-card").first.click(button="right")
+    frame_after.locator('#rm-menu button', has_text="Set Fibonacci days").click()
+    page.wait_for_selector(".aphront-dialog-view")
+    page.wait_for_timeout(150)
+    enlarge_dlg_top = page.evaluate(
+        """() => {
+        const dlg = document.querySelector('.aphront-dialog-view');
+        const r = dlg.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!(hit && dlg.contains(hit));
+    }"""
+    )
+    t_assert(enlarge_dlg_top, "Native Phabricator dialog must render on top of enlarged iframe")
+    page.locator(".aphront-dialog-view a, .aphront-dialog-view button", has_text="Cancel").first.click()
+    page.wait_for_timeout(150)
+
     frame_after.locator("#rm-enlarge").click()
     page.wait_for_timeout(500)
     frame_back = page.locator('iframe[src*="/roadmap/embed/"]').first.content_frame
@@ -792,6 +859,73 @@ def run_live_tests(browser):
     t_assert(
         only_after_shrink == "Open only",
         f"Shrink must preserve in-memory state like openOnly filter (got {only_after_shrink!r})",
+    )
+
+    # 5. Embedded F11 browser fullscreen button enters parent fullscreen, keeps native dialogs clickable on top,
+    #    and exits cleanly back to normal embedded view.
+    f11_btn = frame_back.locator("#rm-fullscreen")
+    t_assert(
+        f11_btn.is_visible() and f11_btn.text_content() == "F11",
+        "Embedded Phabricator board must show F11 fullscreen button",
+    )
+    f11_btn.click()
+    page.wait_for_timeout(300)
+    f11_state = page.evaluate(
+        """() => {
+        const fs = document.fullscreenElement;
+        const f = document.querySelector('iframe.roadmap-frame');
+        const r = f.getBoundingClientRect();
+        return {
+            fsTag: fs ? fs.tagName : null,
+            dataFs: f.getAttribute('data-fullscreen'),
+            w: Math.round(r.width), h: Math.round(r.height),
+            winW: window.innerWidth, winH: window.innerHeight
+        };
+    }"""
+    )
+    t_assert(
+        f11_state["fsTag"] == "HTML"
+        and f11_state["dataFs"] == "1"
+        and f11_state["w"] == f11_state["winW"]
+        and f11_state["h"] == f11_state["winH"],
+        f"F11 button must fullscreen parent HTML with roadmap iframe filling 100% viewport (got {f11_state})",
+    )
+    frame_back.locator(".rm-card").first.click(button="right")
+    frame_back.locator('#rm-menu button', has_text="Set Fibonacci days").click()
+    page.wait_for_selector(".aphront-dialog-view")
+    page.wait_for_timeout(150)
+    f11_dlg_top = page.evaluate(
+        """() => {
+        const dlg = document.querySelector('.aphront-dialog-view');
+        const r = dlg.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return {
+            fsTag: document.fullscreenElement ? document.fullscreenElement.tagName : null,
+            hitInsideDialog: !!(hit && dlg.contains(hit))
+        };
+    }"""
+    )
+    t_assert(
+        f11_dlg_top["fsTag"] == "HTML" and f11_dlg_top["hitInsideDialog"],
+        f"Native Set Fibonacci days dialog must render on top inside F11 fullscreen (got {f11_dlg_top})",
+    )
+    page.locator(".aphront-dialog-view a, .aphront-dialog-view button", has_text="Cancel").first.click()
+    page.wait_for_timeout(150)
+    frame_back.locator("#rm-fullscreen").click()
+    page.wait_for_timeout(300)
+    f11_exited = page.evaluate(
+        """() => {
+        const f = document.querySelector('iframe.roadmap-frame');
+        return {
+            fs: !!document.fullscreenElement,
+            dataFs: f.getAttribute('data-fullscreen'),
+            hasSlot: !!document.getElementById('roadmap-frame-slot')
+        };
+    }"""
+    )
+    t_assert(
+        not f11_exited["fs"] and f11_exited["dataFs"] == "0" and not f11_exited["hasSlot"],
+        f"Clicking F11 again must exit fullscreen and restore embedded iframe cleanly (got {f11_exited})",
     )
     page.screenshot(path=str(SHOTS_DIR / "live-board.png"))
     ctx.close()

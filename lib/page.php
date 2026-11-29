@@ -42,6 +42,7 @@ function roadmap_board_html($json, $inline, $editable = false) {
     .'<button type="button" id="rm-enlarge" class="rm-icon" title="Enlarge">'
     .'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4"/></svg>'
     .'</button>'
+    .'<button type="button" id="rm-fullscreen" class="rm-text" title="Fullscreen (F11)" hidden>F11</button>'
     .'</div></header>'
     .'<div class="rm-scroll"><div class="rm-board" id="rm-board"></div></div>'
     .'<div class="rm-menu" id="rm-menu" hidden></div>'

@@ -54,10 +54,24 @@ button, input { font: inherit; color: inherit; }
   margin: 2px 0 0;
   font-size: 18px;
   font-weight: 650;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .rm-top h1 a { color: inherit; text-decoration: none; }
 .rm-top h1 a:hover { color: var(--link); }
+.rm-static-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 9px;
+  line-height: 1.4;
+}
 
 .rm-tools { display: flex; gap: 8px; }
 
@@ -84,7 +98,8 @@ button, input { font: inherit; color: inherit; }
 }
 
 .rm-icon svg { width: 16px; height: 16px; display: block; }
-.rm-icon.on { border-color: var(--open); color: var(--open); }
+.rm-icon.on,
+.rm-text.on { border-color: var(--open); color: var(--open); font-weight: 600; }
 
 .rm-scroll {
   overflow: auto;

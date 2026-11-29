@@ -349,6 +349,7 @@ final class RoadmapConduit {
         'daysField' => $days_conduit_field,
       ) : null,
       'daysLabel' => $days_field ? $days_field : 'Fibonacci days',
+      'generatedAt' => gmdate('Y-m-d\TH:i:s\Z'),
       'releases' => array_values($releases),
       'tasks' => $records,
     );

@@ -65,9 +65,9 @@ Folding the current release uses the same 40px rail. Curved dependency arrows ar
 
 A card is indented only when its parent is in the same release. That card shows an `↑` button beside the title that scrolls to its parent and flashes the tile without opening the parent's own subtasks.
 
-When a parent or direct subtask lives in another release, the card shows a breadcrumb chain: external ancestors on the left, the tile's own framed ID, and direct other-release subtasks as a comma-separated list sorted by release and task number. Clicking any ID scrolls the target tile fully into view (below the sticky column header), unfolds its column and same-release ancestors if needed, and flashes the whole tile.
+When a parent or direct subtask lives in another release, the card shows a breadcrumb chain: external ancestors on the left, the tile's own framed ID, and direct other-release subtasks as a comma-separated list sorted by release and task number. Clicking any ID scrolls the target tile fully into view (below the sticky column header), unfolds its column and same-release ancestors (and switches that band to **Show all** if the target task is closed), and flashes the whole tile.
 
-The **+** button on the right opens the details panel. Each tile shows its assigned owner's username (or `(none)` when unassigned) alongside its effort days and status badge. When a tile has same-release subtasks, its fold arrow sits above **+**. The **Enlarge** button expands the embedded board over the Phabricator page in place without reloading the iframe or losing filters and scroll state.
+The **+** button on the right opens the details panel. Each tile shows its assigned owner's username (or `(none)` when unassigned) alongside its effort days and status badge. When a tile has same-release subtasks, its fold arrow sits above **+**. The **Enlarge** button expands the embedded board over the Phabricator page in place without reloading the iframe or losing filters and scroll state, and the **F11** button enters true browser fullscreen while keeping Phabricator's native dialogs (**Set Fibonacci days**, **Add task**, **Add subtask**) visible and interactive right on top.
 
 ![Unfolded board with 2.110 opened and Show all active, showing nested subtasks, struck-through closed titles, and cross-release arrows.](docs/screenshots/open.png)
 
@@ -109,7 +109,7 @@ Because moving cards, changing release tags, and linking subtasks generates lots
 
 ## Standalone HTML Export
 
-Generate a self-contained HTML file from Phabricator via Conduit. By default the file is **view-only**: all `//<edit>` blocks are stripped and no Conduit token is embedded.
+Generate a self-contained HTML file from Phabricator via Conduit. By default the file is **view-only**: all `//<edit>` blocks are stripped, no Conduit token is embedded, and the page title and header clearly label it as a **Static** snapshot with its generation timestamp.
 
 1. Copy `params.example.json` to `params.json` in the repository root (`params.json` is gitignored):
 
