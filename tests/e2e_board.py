@@ -426,6 +426,26 @@ def run_live_tests(browser):
         "Live folded past release bands also start with Open only enabled",
     )
 
+    # 2a. Non-comment timeline history on /T34 starts folded behind .rm-history-toggle,
+    # expands & collapses on click, and never hides comments (.phui-timeline-major-event)
+    toggle = page.locator(".rm-history-toggle").first
+    t_assert(toggle.count() == 1 and toggle.is_visible(), "Timeline history toggle button is visible on /T34")
+    t_assert("Show " in (toggle.text_content() or ""), f"Toggle starts folded with Show label (got {toggle.text_content()!r})")
+    minor_visible_before = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-minor-event')).filter(el => el.offsetParent !== null).length""")
+    t_assert(minor_visible_before == 0, f"All minor history events start hidden (visible={minor_visible_before})")
+    toggle.click()
+    page.wait_for_timeout(100)
+    minor_visible_after = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-minor-event')).filter(el => el.offsetParent !== null).length""")
+    t_assert(minor_visible_after > 0, f"Clicking history toggle unfolds minor events (visible={minor_visible_after})")
+    t_assert("Hide " in (toggle.text_content() or ""), "Expanded toggle label switches to Hide")
+    toggle.click()
+    page.wait_for_timeout(100)
+    minor_visible_refolded = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-minor-event')).filter(el => el.offsetParent !== null).length""")
+    t_assert(minor_visible_refolded == 0, "Clicking history toggle again re-folds minor events")
+    # Any comment (.phui-timeline-major-event) present in the timeline must stay visible
+    major_hidden = page.evaluate("""() => Array.from(document.querySelectorAll('.phui-timeline-major-event')).filter(el => el.closest('.rm-history-hidden')).length""")
+    t_assert(major_hidden == 0, "Major comment events are never hidden by history folding")
+
     # 2b. Verify real Phabricator dialogs open with exact parent/release/target context
     # Release band Add task -> full Phabricator Create Task dialog with Parent = T34 & Tag = 2.120
     frame.locator(".rm-col.rm-current .rm-col-head").click(button="right")

@@ -85,10 +85,17 @@ function destroy_tasks(array $tasks) {
         $engine->destroyObject($fresh);
       }
     } catch (Exception $ex) {
-      echo "  CLEANUP WARN on T{$t->getID()}: ".$ex->getMessage()."\n";
-      $conn = $t->establishConnection('w');
-      while ($conn->isInsideTransaction()) {
-        $conn->killTransaction();
+      // Kill any open transaction across all DAO connections so PHP shutdown
+      // does not throw AphrontDatabaseTransactionState fatal error.
+      foreach (array($t, new PhabricatorEdge(), new ManiphestTransaction()) as $dao) {
+        try {
+          $conn = $dao->establishConnection('w');
+          while ($conn->isInsideTransaction()) {
+            $conn->killTransaction();
+          }
+        } catch (Exception $inner) {
+          // Ignore
+        }
       }
     }
   }
