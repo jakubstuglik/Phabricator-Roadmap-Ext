@@ -180,33 +180,35 @@ def run_standalone_tests(browser):
     page.on("pageerror", lambda err: errors.append(str(err)))
     # Force fetch to https://phab.example/* to fail (simulating CORS block)
     page.route("https://phab.example/**", lambda route: route.abort())
+
+    def install_edit_hooks():
+        page.evaluate(
+            """() => {
+            window.__submittedForms = [];
+            window.__openedUrls = [];
+            window.__promptCalled = 0;
+            HTMLFormElement.prototype.submit = function () {
+                const paramsInput = this.querySelector('input[name="params"]');
+                window.__submittedForms.push({
+                    action: this.action,
+                    params: paramsInput ? JSON.parse(paramsInput.value) : null
+                });
+            };
+            window.open = function (url) {
+                window.__openedUrls.push(String(url));
+                return null;
+            };
+            window.prompt = function () {
+                window.__promptCalled++;
+                return "should never be called";
+            };
+        }"""
+        )
+
     page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
     page.wait_for_timeout(150)
     t_assert(len(errors) == 0, f"editable fixture runs with zero page errors (got {errors})")
-
-    # Hook HTMLFormElement.prototype.submit, window.open, and window.prompt
-    page.evaluate(
-        """() => {
-        window.__submittedForms = [];
-        window.__openedUrls = [];
-        window.__promptCalled = 0;
-        HTMLFormElement.prototype.submit = function () {
-            const paramsInput = this.querySelector('input[name="params"]');
-            window.__submittedForms.push({
-                action: this.action,
-                params: paramsInput ? JSON.parse(paramsInput.value) : null
-            });
-        };
-        window.open = function (url) {
-            window.__openedUrls.push(String(url));
-            return null;
-        };
-        window.prompt = function () {
-            window.__promptCalled++;
-            return "should never be called";
-        };
-    }"""
-    )
+    install_edit_hooks()
 
     # 3a. Edit task URL in standalone mode must include endpoint (not relative /maniphest/...)
     page.locator('.rm-card[data-id="11"]').click(button="right")
@@ -348,7 +350,54 @@ def run_standalone_tests(browser):
             f"Same-release drag must ONLY change parent and NOT remove/re-add the same release tag (got {drag_txns})",
         )
 
-    # 3g. Drag-and-drop cancel must NOT leave collapsed nest stuck open
+    # 3g. Subtask placeholder only on tile hover; gap right below tile lands flush-left at top level (parent = root)
+    page.reload()
+    page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
+    page.wait_for_timeout(150)
+    install_edit_hooks()
+    indent_check = page.evaluate(
+        """() => {
+        window.__submittedForms = [];
+        const src = document.querySelector('.rm-card[data-id="11"]');
+        const dst = document.querySelector('.rm-card[data-id="12"]');
+        const col = document.querySelector('.rm-col[data-release="2.130"]');
+        const stack = col.querySelector('.rm-cards');
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 120, clientY: 160 }));
+        const dr = dst.getBoundingClientRect();
+        dst.dispatchEvent(new DragEvent('dragover', {
+            bubbles: true, cancelable: true, dataTransfer: dt,
+            clientX: dr.left + 10, clientY: dr.top + 10
+        }));
+        const subLeft = document.querySelector('.rm-placeholder').getBoundingClientRect().left;
+        // Hover only 6px below T12 on .rm-cards (gap between tiles): must be flush-left top-level, NOT subtask of T12
+        stack.dispatchEvent(new DragEvent('dragover', {
+            bubbles: true, cancelable: true, dataTransfer: dt,
+            clientX: dr.left + 10, clientY: dr.bottom + 6
+        }));
+        const gapLeft = document.querySelector('.rm-placeholder').getBoundingClientRect().left;
+        stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        return { dstLeft: Math.round(dr.left), subLeft: Math.round(subLeft), gapLeft: Math.round(gapLeft) };
+    }"""
+    )
+    page.wait_for_timeout(200)
+    t_assert(
+        indent_check["subLeft"] >= indent_check["dstLeft"] + 30
+        and abs(indent_check["gapLeft"] - indent_check["dstLeft"]) <= 2,
+        f"Subtask placeholder must indent only on tile hover and stay flush-left in gap below tile (got {indent_check})",
+    )
+    submitted = page.evaluate("() => window.__submittedForms")
+    t_assert(len(submitted) >= 1, "Drop in gap between tiles submits maniphest.edit")
+    if submitted:
+        gap_txns = submitted[-1]["params"]["transactions"]
+        has_root_parent = any(t.get("type") == "parents.set" and t.get("value") == ["PHID-TASK-1"] for t in gap_txns)
+        has_2130 = any(t.get("type") == "projects.add" and t.get("value") == ["PHID-PROJ-2130"] for t in gap_txns)
+        t_assert(
+            has_root_parent and has_2130,
+            f"Drop between tiles must reparent to roadmap root T1 (not T12 or cross-release T10) in 2.130 (got {gap_txns})",
+        )
+
+    # 3h. Drag-and-drop cancel must NOT leave collapsed nest stuck open
     page.reload()
     page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
     page.wait_for_timeout(150)
@@ -377,6 +426,79 @@ def run_standalone_tests(browser):
     page.wait_for_timeout(100)
     nest_closed_after = page.locator('.rm-nest[data-fold="task:10"].is-closed').count() == 1
     t_assert(nest_closed_after, "Cancelled drag must restore collapsed nest back to is-closed")
+
+    # 3i. Floating cursor hint follows drag; Right-click and Ctrl cancel drag without submitting or opening menu
+    page.reload()
+    page.set_content(build_fixture_html(sample_fixture_data(editable=True), editable=True))
+    page.wait_for_timeout(150)
+    install_edit_hooks()
+    cancel_check = page.evaluate(
+        """() => {
+        window.__submittedForms = [];
+        const src = document.querySelector('.rm-card[data-id="11"]');
+        const dst = document.querySelector('.rm-card[data-id="12"]');
+        const dr = dst.getBoundingClientRect();
+        const dt = new DataTransfer();
+
+        // Start drag and hover T12: hint must be visible and follow cursor
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 140 }));
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: dr.left + 20, clientY: dr.top + 20 }));
+        const hint = document.querySelector('.rm-drag-hint');
+        const hintText = hint ? hint.textContent : '';
+        const hintVisible = !!hint && getComputedStyle(hint).display !== 'none';
+        const hintLeft1 = hint ? parseInt(hint.style.left, 10) : 0;
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: dr.left + 80, clientY: dr.top + 30 }));
+        const hintLeft2 = hint ? parseInt(hint.style.left, 10) : 0;
+
+        // Right-click during drag (buttons: 2 + contextmenu): cancels drag, clears placeholder, suppresses menu
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, buttons: 2, clientX: dr.left + 80, clientY: dr.top + 30 }));
+        dst.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: dr.left + 80, clientY: dr.top + 30 }));
+        const phAfterRight = !!document.querySelector('.rm-placeholder');
+        const hintAfterRight = hint ? hint.textContent : '';
+        const menuHiddenAfterRight = document.getElementById('rm-menu').hidden;
+        dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        const formsAfterRight = window.__submittedForms.length;
+        const hintHiddenAfterEnd = !!hint && getComputedStyle(hint).display === 'none';
+
+        // Ctrl during drag: also cancels drag cleanly without submitting on drop
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 140 }));
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: dr.left + 20, clientY: dr.top + 20 }));
+        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, ctrlKey: true, clientX: dr.left + 20, clientY: dr.top + 20 }));
+        const phAfterCtrl = !!document.querySelector('.rm-placeholder');
+        const hintAfterCtrl = hint ? hint.textContent : '';
+        dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        const formsAfterCtrl = window.__submittedForms.length;
+
+        return {
+            hintVisible, hintText, hintMoved: hintLeft2 > hintLeft1,
+            phAfterRight, hintAfterRight, menuHiddenAfterRight, formsAfterRight, hintHiddenAfterEnd,
+            phAfterCtrl, hintAfterCtrl, formsAfterCtrl
+        };
+    }"""
+    )
+    t_assert(
+        cancel_check["hintVisible"]
+        and "Right-click" in cancel_check["hintText"]
+        and "Ctrl" in cancel_check["hintText"]
+        and cancel_check["hintMoved"],
+        f"Drag hint must appear, mention Right-click & Ctrl, and follow cursor (got {cancel_check})",
+    )
+    t_assert(
+        not cancel_check["phAfterRight"]
+        and cancel_check["hintAfterRight"] == "Drag cancelled"
+        and cancel_check["menuHiddenAfterRight"]
+        and cancel_check["formsAfterRight"] == 0
+        and cancel_check["hintHiddenAfterEnd"],
+        f"Right-click while dragging must cancel cleanly without opening menu or submitting (got {cancel_check})",
+    )
+    t_assert(
+        not cancel_check["phAfterCtrl"]
+        and cancel_check["hintAfterCtrl"] == "Drag cancelled"
+        and cancel_check["formsAfterCtrl"] == 0,
+        f"Ctrl while dragging must cancel cleanly without submitting (got {cancel_check})",
+    )
     ctx.close()
 
 

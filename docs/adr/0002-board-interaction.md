@@ -12,7 +12,7 @@ The board has to stay readable with many nested tasks, and a drag has to make an
 
 - On every fresh load, the board starts in **First level** (same-release subtasks folded), with past release columns folded and **Open only** enabled on every release band (including folded past releases when opened). Unfold all opens the other columns and the nested tasks. It leaves past releases folded. Open a past release with the arrow on that column. Folding or unfolding a release animates the band width and its height. Enlarging the board, and shrinking it again, keeps the folds and filters already set. A folded release is a 40px rail: the name reads upward, the unfold arrow stays, and an open count shows when work is still open. Unfolding restores the full column width. Past columns are a cool slate, not a warm brown.
 - The left edge of a card is a priority rail. A more severe priority is wider and hotter: Unbreak Now, Needs Triage, High, Normal, Low, Wishlist.
-- Dragging a card whose parent sits in another release does not clear that parent. A drop on a tile, or in the strip just under that tile, makes the card a subtask of that tile. A drop on the open column, outside every tile, clears a parent only when that parent is already in the same release.
+- Dropping a card onto another task tile makes it a subtask of that tile. Dropping between tiles (or anywhere on an open release column outside a tile) places it at the top level of that release band with the roadmap task as its parent. Dropping onto a folded release rail keeps an existing parent from another release (or uses the roadmap task when the parent is in the same release).
 - Closed task titles are struck through and grey.
 - A task that is itself a roadmap gets a blue rail and a filled "Roadmap" badge, not only small text.
 - Columns grow with nesting depth. The current release and the next release are wider than the others.
@@ -23,9 +23,10 @@ The board has to stay readable with many nested tasks, and a drag has to make an
 - A task the viewer cannot see is still a tile: its number, and the title LOCKED. The real title, priority, and projects are not loaded, and its children are not crawled.
 - Each visible task tile displays its assigned owner's username next to the avatar, or `(none)` when unassigned.
 - A release column appears only when some task on this board carries that tag.
-- The drag placeholder is the same height as the card being dragged. Hovering a tile shows that placeholder in the tile's subtask list. Hovering a column outside any tile shows it at the main level. A drop on the tile's own descendants is ignored.
+- The drag placeholder is the same height as the card being dragged. Hovering directly over another task tile shows that placeholder indented with a nesting guide line (even when the tile has no subtasks yet) so subtask drops are clearly distinguishable from top-level drops. Hovering between tiles or elsewhere in an open release band shows the placeholder flush-left at the top level and sets the roadmap task as parent on drop. A drop on the tile's own descendants is ignored.
+- While dragging, a floating hint follows the cursor (`Right-click, Ctrl, or Esc to cancel`). Right-clicking, pressing `Ctrl`, or pressing `Esc` cancels the drag immediately, clears the placeholder and drop highlight, suppresses any stray context menu, and ignores subsequent drop release.
 - Dropping a card on another card makes it a subtask of that card. A dashed placeholder shows the landing spot.
-- Dropping the placeholder on the main level of a column, outside any task's subtask nest, makes the roadmap task the parent, so the card is no longer nested under a work item. The column sets the release tag.
+- Dropping the placeholder on the main level of a column (between tiles or in open space) makes the roadmap task the parent, so the card lands at top level for that release band. The column sets the release tag.
 - A card cannot be dropped onto itself or onto one of its own subtasks.
 - Context menus are strictly scoped to what was clicked:
   - Right-clicking a **release band** (away from a tile) offers **Set Fibonacci days** (sets that release project's capacity budget) and **Add task** (opens Phabricator's full native Create Task form with the roadmap root task as Parent Task and that release band pre-selected in Tags).
