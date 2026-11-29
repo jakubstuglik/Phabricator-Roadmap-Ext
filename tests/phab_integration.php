@@ -87,7 +87,7 @@ function destroy_tasks(array $tasks) {
     } catch (Exception $ex) {
       // Kill any open transaction across all DAO connections so PHP shutdown
       // does not throw AphrontDatabaseTransactionState fatal error.
-      foreach (array($t, new PhabricatorEdge(), new ManiphestTransaction()) as $dao) {
+      foreach (array($t, new ManiphestTransaction()) as $dao) {
         try {
           $conn = $dao->establishConnection('w');
           while ($conn->isInsideTransaction()) {

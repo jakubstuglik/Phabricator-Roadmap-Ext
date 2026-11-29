@@ -32,7 +32,8 @@ final class RoadmapAPIController extends PhabricatorController {
             idx($payload, 'parentId'),
             ($release !== null && $release !== '') ? $release : null,
             $pattern,
-            $days);
+            $days,
+            (bool)idx($payload, 'withSubtasks', false));
         } else if ($action === 'move') {
           $release = idx($payload, 'release');
           $graph = RoadmapGraph::move(

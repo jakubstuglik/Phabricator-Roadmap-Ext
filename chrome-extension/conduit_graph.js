@@ -1003,13 +1003,57 @@
       if (!pt || !parentTask) {
         throw new Error("Task or target parent not found on board.");
       }
-      var txns = buildReleaseTransactions(pt, payload.release || "", graph.releases);
+      var targetRel = payload.release || "";
+      var subMoves = [];
+      if (payload.withSubtasks) {
+        var ptRels = pt.releases || [];
+        var fromRelP = ptRels.length ? ptRels[ptRels.length - 1] : "";
+        if (fromRelP !== targetRel) {
+          var qSub = (pt.subtaskIds || []).slice();
+          var seenSub = {};
+          seenSub[pt.id] = true;
+          var guardSub = 0;
+          while (qSub.length && guardSub < 600) {
+            guardSub++;
+            var sid = qSub.shift();
+            if (!sid || seenSub[sid]) {
+              continue;
+            }
+            seenSub[sid] = true;
+            var sTask = taskById[sid];
+            if (!sTask || sTask.isRoot || sTask.locked) {
+              continue;
+            }
+            var sRels = sTask.releases || [];
+            var sPrimary = sRels.length ? sRels[sRels.length - 1] : "";
+            if (!sTask.closed && sPrimary === fromRelP) {
+              subMoves.push(sTask);
+            }
+            var sKids = sTask.subtaskIds || [];
+            for (var sk = 0; sk < sKids.length; sk++) {
+              if (!seenSub[sKids[sk]]) {
+                qSub.push(sKids[sk]);
+              }
+            }
+          }
+        }
+      }
+      var txns = buildReleaseTransactions(pt, targetRel, graph.releases);
       var newParents = await computePreservedParents(call, pt.phid, parentTask.phid, phidSet);
       txns.push({ type: "parents.set", value: newParents });
       await call("maniphest.edit", {
         objectIdentifier: pt.phid,
         transactions: txns
       });
+      for (var sm = 0; sm < subMoves.length; sm++) {
+        var subTxns = buildReleaseTransactions(subMoves[sm], targetRel, graph.releases);
+        if (subTxns.length) {
+          await call("maniphest.edit", {
+            objectIdentifier: subMoves[sm].phid,
+            transactions: subTxns
+          });
+        }
+      }
     } else if (action === "create") {
       var title = String(payload.title || "").trim();
       if (!title) {

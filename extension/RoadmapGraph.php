@@ -387,7 +387,8 @@ final class RoadmapGraph {
     $parent_id,
     $release,
     $pattern_override = null,
-    $days_override = null) {
+    $days_override = null,
+    $with_subtasks = false) {
 
     $task = self::needTask($viewer, $task_id);
     $parent = self::needTask($viewer, $parent_id);
@@ -397,15 +398,121 @@ final class RoadmapGraph {
     if (self::reaches($task->getPHID(), $parent->getPHID())) {
       throw new Exception(pht('That would put a task inside its own subtask.'));
     }
+    $target_release = ($release !== null && $release !== '') ? $release : null;
+    $descendant_ids = array();
+    if ($with_subtasks) {
+      $graph = self::load($viewer, $root_id, $pattern_override, $days_override);
+      if ($graph && !empty($graph['tasks'])) {
+        $by_id = array();
+        foreach ($graph['tasks'] as $rec) {
+          $by_id[(int)$rec['id']] = $rec;
+        }
+        $root_rec = isset($by_id[(int)$task_id]) ? $by_id[(int)$task_id] : null;
+        if ($root_rec) {
+          $from_rels = !empty($root_rec['releases']) ? $root_rec['releases'] : array();
+          $from_primary = $from_rels ? end($from_rels) : null;
+          if ($from_primary !== $target_release) {
+            $queue = !empty($root_rec['subtaskIds']) ? $root_rec['subtaskIds'] : array();
+            $seen = array((int)$task_id => true);
+            $guard = 0;
+            while ($queue && $guard < 600) {
+              $guard++;
+              $cid = (int)array_shift($queue);
+              if (!$cid || isset($seen[$cid])) {
+                continue;
+              }
+              $seen[$cid] = true;
+              if (!isset($by_id[$cid])) {
+                continue;
+              }
+              $child = $by_id[$cid];
+              if (!empty($child['isRoot']) || !empty($child['locked'])) {
+                continue;
+              }
+              $c_rels = !empty($child['releases']) ? $child['releases'] : array();
+              $c_primary = $c_rels ? end($c_rels) : null;
+              if (empty($child['closed']) && $c_primary === $from_primary) {
+                $descendant_ids[] = $cid;
+              }
+              if (!empty($child['subtaskIds'])) {
+                foreach ($child['subtaskIds'] as $sub_id) {
+                  if (!isset($seen[(int)$sub_id])) {
+                    $queue[] = (int)$sub_id;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     $in_graph_phids = self::collectGraphPHIDs($viewer, $root_id);
     self::setParentEdge($viewer, $task, $parent->getPHID(), $in_graph_phids);
-    return self::move(
+    self::moveReleaseOnly(
       $viewer,
       $root_id,
       $task_id,
-      ($release !== null && $release !== '') ? $release : null,
-      $pattern_override,
-      $days_override);
+      $target_release,
+      $pattern_override);
+    foreach ($descendant_ids as $did) {
+      self::moveReleaseOnly(
+        $viewer,
+        $root_id,
+        $did,
+        $target_release,
+        $pattern_override);
+    }
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
+  }
+
+  private static function moveReleaseOnly(
+    PhabricatorUser $viewer,
+    $root_id,
+    $task_id,
+    $release,
+    $pattern_override = null) {
+
+    $task = self::needTask($viewer, $task_id);
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    $releases = self::releaseProjects($viewer, $pattern);
+    $by_phid = array();
+    $by_name = array();
+    foreach ($releases as $row) {
+      $by_phid[$row['phid']] = $row['name'];
+      $by_name[$row['name']] = $row['phid'];
+    }
+    $remove = array();
+    foreach ($task->getProjectPHIDs() as $phid) {
+      if (isset($by_phid[$phid])) {
+        $remove[$phid] = $phid;
+      }
+    }
+    $add = array();
+    if ($release !== null && $release !== '') {
+      if (empty($by_name[$release])) {
+        throw new Exception(pht('Unknown release %s.', $release));
+      }
+      $phid = $by_name[$release];
+      $add[$phid] = $phid;
+      unset($remove[$phid]);
+    }
+    $value = array();
+    if ($add) {
+      $value['+'] = $add;
+    }
+    if ($remove) {
+      $value['-'] = $remove;
+    }
+    if ($value) {
+      self::apply($viewer, $task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue(
+            'edge:type',
+            PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue($value),
+      ));
+    }
   }
 
   public static function create(

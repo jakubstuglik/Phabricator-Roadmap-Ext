@@ -869,6 +869,150 @@ def run_standalone_tests(browser):
         f"Drag placeholder must show subtask arrow/parent highlight vs top-level indicator and clear cleanly (got {drop_visuals})",
     )
 
+    # Shift + Drag subtree move: live toggle mid-drag (stacked 3-card placeholder + pill) and moves ONLY same-release open descendants
+    data_sub = sample_fixture_data(editable=True)
+    data_sub["releases"].append({"name": "2.140", "phid": "PHID-PROJ-2140", "capacity": 13})
+    data_sub["tasks"].extend([
+        {
+            "id": 20, "phid": "PHID-TASK-20", "monogram": "T20", "title": "Subtree Root 2120",
+            "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 3, "hasRoadmap": False,
+            "releases": ["2.120"], "subtaskIds": [21, 23, 24], "parentIds": [1],
+            "uri": "https://phab.example/T20", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 21, "phid": "PHID-TASK-21", "monogram": "T21", "title": "Open Child 2120",
+            "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+            "releases": ["2.120"], "subtaskIds": [22], "parentIds": [20],
+            "uri": "https://phab.example/T21", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 22, "phid": "PHID-TASK-22", "monogram": "T22", "title": "Open Grandchild 2120",
+            "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 1, "hasRoadmap": False,
+            "releases": ["2.120"], "subtaskIds": [], "parentIds": [21],
+            "uri": "https://phab.example/T22", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 23, "phid": "PHID-TASK-23", "monogram": "T23", "title": "Closed Child 2120",
+            "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 1, "hasRoadmap": False,
+            "releases": ["2.120"], "subtaskIds": [], "parentIds": [20],
+            "uri": "https://phab.example/T23", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 24, "phid": "PHID-TASK-24", "monogram": "T24", "title": "Other Release Child 2140",
+            "status": "open", "statusName": "Open", "closed": False, "owner": "bob",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+            "releases": ["2.140"], "subtaskIds": [], "parentIds": [20],
+            "uri": "https://phab.example/T24", "isRoot": False, "locked": False,
+        },
+    ])
+    for t in data_sub["tasks"]:
+        if t["id"] == 1:
+            t["subtaskIds"].append(20)
+    page.reload()
+    page.set_content(build_fixture_html(data_sub, editable=True))
+    page.wait_for_timeout(150)
+    install_edit_hooks()
+
+    shift_check = page.evaluate(
+        """() => {
+        const src = document.querySelector('.rm-card[data-id="20"]');
+        const col2130 = document.querySelector('.rm-col[data-release="2.130"]');
+        const stack = col2130.querySelector('.rm-cards');
+        const sr = stack.getBoundingClientRect();
+        const dt = new DataTransfer();
+
+        // Start drag WITHOUT Shift over 2.130 -> warns for T21, no stacked placeholder
+        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 400, clientY: 200, shiftKey: false }));
+        stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 15, clientY: sr.bottom - 5, shiftKey: false }));
+        const phBefore = document.querySelector('.rm-placeholder');
+        const beforeStacked = phBefore.classList.contains('is-subtree');
+        const beforeWarn = phBefore.classList.contains('is-warn');
+        const hintBefore = (document.querySelector('.rm-drag-hint') || {}).textContent || '';
+
+        // Press Shift MID-DRAG (without moving mouse!) -> stacked 3-layer placeholder appears and warning clears!
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+        const afterStacked = phBefore.classList.contains('is-subtree');
+        const afterWarn = phBefore.classList.contains('is-warn');
+        const hasStacks = !!phBefore.querySelector('.rm-ph-stack-1') && !!phBefore.querySelector('.rm-ph-stack-2');
+        const subBadge = (phBefore.querySelector('.rm-ph-subcount') || {}).textContent || '';
+        const hintAfter = (document.querySelector('.rm-drag-hint') || {}).textContent || '';
+
+        // Release Shift mid-drag -> reverts back to single task
+        document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', shiftKey: false, bubbles: true }));
+        const reverted = !phBefore.classList.contains('is-subtree');
+
+        // Re-engage Shift and DROP into 2.130
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+        stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, shiftKey: true }));
+        return { beforeStacked, beforeWarn, hintBefore, afterStacked, afterWarn, hasStacks, subBadge, hintAfter, reverted };
+    }"""
+    )
+    page.wait_for_timeout(150)
+    t_assert(
+        not shift_check["beforeStacked"]
+        and shift_check["beforeWarn"]
+        and "Hold Shift" in shift_check["hintBefore"]
+        and shift_check["afterStacked"]
+        and not shift_check["afterWarn"]
+        and shift_check["hasStacks"]
+        and "+2 open subtasks" in shift_check["subBadge"]
+        and "Moving subtree" in shift_check["hintAfter"]
+        and shift_check["reverted"],
+        f"Live Shift toggle mid-drag must show 3-layer stacked placeholder, clear moving-child warning, and revert on release (got {shift_check})",
+    )
+    # Unfold T20/T21 and Show all on 2.120 to verify exact post-drop releases
+    page.locator("#rm-unfold").click()
+    page.wait_for_timeout(420)
+    btn2120 = page.locator('.rm-col[data-release="2.120"] .rm-col-head .rm-text')
+    if btn2120.text_content().strip() == "Show all":
+        btn2120.click()
+        page.wait_for_timeout(120)
+    t_assert(
+        page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="20"]').count() == 1
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="21"]').count() == 1
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="22"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="23"]').count() == 1
+        and page.locator('.rm-col[data-release="2.140"] .rm-card[data-id="24"]').count() == 1,
+        "Shift+Drop must move T20 + open same-release descendants T21 & T22 to 2.130 while leaving closed T23 in 2.120 and T24 in 2.140",
+    )
+
+    # Real browser Shift-FIRST drag (hold Shift BEFORE mousedown -> move -> mouseup into 2.120) works despite Blink's native dragstart suppression!
+    card20_box = page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="20"]').bounding_box()
+    col2120_box = page.locator('.rm-col[data-release="2.120"] .rm-cards').bounding_box()
+    page.keyboard.down("Shift")
+    page.mouse.move(card20_box["x"] + 90, card20_box["y"] + 30)
+    page.mouse.down()
+    page.mouse.move(col2120_box["x"] + 25, col2120_box["y"] + col2120_box["height"] - 8, steps=8)
+    page.wait_for_timeout(120)
+    shift_first_mid = page.evaluate(
+        """() => ({
+        ghost: !!document.querySelector('.rm-drag-ghost'),
+        stacked: !!document.querySelector('.rm-placeholder.is-subtree'),
+        badge: (document.querySelector('.rm-placeholder .rm-ph-subcount') || {}).textContent || ''
+    })"""
+    )
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    page.wait_for_timeout(180)
+    t_assert(
+        shift_first_mid["ghost"]
+        and shift_first_mid["stacked"]
+        and "+2 open subtasks" in shift_first_mid["badge"]
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="20"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="21"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="22"]').count() == 1,
+        f"Holding Shift BEFORE mousedown must start pointer-drag with stacked placeholder and move subtree back to 2.120 (got {shift_first_mid})",
+    )
+
     # Compact density mode & ? shortcut popover & + Add task footer button
     page.locator("#rm-compact").click()
     page.wait_for_timeout(100)
@@ -1264,6 +1408,57 @@ def run_live_tests(browser):
         move_back.value.status == 200 and move_back.value.json().get("ok") is True,
         f"Live carryover cleanup restores T{spill_card_id} back to 2.110",
     )
+
+    # 10. Live Shift+Drag on Q Cache warmup (2.120) -> 2.140 moves warmup + open child + open grandchild, keeps closed child in 2.120 and other-release child in 2.130, then restores cleanly
+    warmup_card = frame_back.locator('.rm-col[data-release="2.120"] .rm-card', has_text="Q Cache warmup").first
+    if warmup_card.count() == 1:
+        warmup_id = warmup_card.get_attribute("data-id")
+        with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as sh_resp:
+            frame_back.locator("body").evaluate(
+                """(el, wid) => {
+                const src = document.querySelector('.rm-card[data-id="' + wid + '"]');
+                const col2140 = document.querySelector('.rm-col[data-release="2.140"]');
+                const stack = col2140.querySelector('.rm-cards');
+                const sr = stack.getBoundingClientRect();
+                const dt = new DataTransfer();
+                src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 400, clientY: 200, shiftKey: true }));
+                stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 15, clientY: sr.bottom - 5, shiftKey: true }));
+                stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, shiftKey: true }));
+            }""",
+                warmup_id,
+            )
+        sh_json = sh_resp.value.json()
+        page.wait_for_timeout(250)
+        moved_tasks = {t["title"]: t["releases"] for t in (sh_json.get("graph", {}).get("tasks") or [])}
+        t_assert(
+            sh_resp.value.status == 200
+            and sh_json.get("ok") is True
+            and moved_tasks.get("Q Cache warmup") == ["2.140"]
+            and moved_tasks.get("Q Warmup loader") == ["2.140"]
+            and moved_tasks.get("Q Warmup metrics") == ["2.140"]
+            and moved_tasks.get("Q Warmup spec") == ["2.120"]
+            and moved_tasks.get("Q Warmup rollout") == ["2.130"],
+            f"Live Shift+Drag must move Q Cache warmup + open 2.120 descendants to 2.140 while leaving closed spec in 2.120 and rollout in 2.130 (got { {k: moved_tasks.get(k) for k in ('Q Cache warmup','Q Warmup loader','Q Warmup metrics','Q Warmup spec','Q Warmup rollout')} })",
+        )
+        # Restore Q Cache warmup + 2 open descendants back to 2.120 cleanly (keeping Q Speed as parent and Q Warmup rollout untouched in 2.130!)
+        speed_id = frame_back.locator('.rm-card', has_text="Q Speed").first.get_attribute("data-id")
+        sh_back = frame_back.locator("body").evaluate(
+            """async (el, [wid, sid]) => {
+            const data = JSON.parse(document.getElementById('roadmap-data').textContent);
+            const r = await fetch(data.api, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-Phabricator-Csrf': data.csrf },
+              body: JSON.stringify({ action: 'place', taskId: Number(wid), parentId: Number(sid), release: '2.120', withSubtasks: true })
+            });
+            return { status: r.status, json: await r.json() };
+        }""",
+            [warmup_id, speed_id],
+        )
+        t_assert(
+            sh_back["status"] == 200 and sh_back["json"].get("ok") is True,
+            f"Live Shift+Drag cleanup restores Q Cache warmup subtree back to 2.120 cleanly (got {sh_back})",
+        )
 
     page.screenshot(path=str(SHOTS_DIR / "live-board.png"))
     ctx.close()

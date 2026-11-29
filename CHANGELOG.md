@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-29
+
+### Added
+- **Live `Shift + Drag` Open-Subtree Move & Stacked Placeholder:** Dragging a task moves only that single task by default (never disconnecting subtasks from their parent), while holding **`Shift`** (either before dragging or toggled live mid-drag) moves the dragged task together with all of its **open, non-locked descendants currently in the same release** — leaving closed tasks and subtasks scheduled in other releases untouched.
+  - Shows a **3-layer stacked placeholder** (`.rm-placeholder.is-subtree`), a `+N open subtasks` badge, a live blue drag hint, and smart backward-dependency preview across all three edit runtimes (Phabricator PHP API `RoadmapGraph::place(..., $with_subtasks)`, Chrome extension Conduit, and standalone `--edit` Conduit).
+  - Seeded a dedicated multi-case test subtree (`Q Cache warmup` in `2.120` with open child `Q Warmup loader`, open grandchild `Q Warmup metrics`, closed child `Q Warmup spec`, and `2.130` child `Q Warmup rollout`) in `docker/phabricator/reseed.php`.
+
+### Fixed
+- **False drag warnings on closed subtasks:** `dragBackwardWarning()` now skips closed subtasks so moving a parent task to a later release after a subtask already closed in an earlier release does not trigger a false crimson drag warning.
+
 ## [1.2.1] - 2026-11-29
 
 ### Added

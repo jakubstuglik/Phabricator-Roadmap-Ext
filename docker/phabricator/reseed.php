@@ -59,6 +59,11 @@ reseed_task($actor, $root, 'Q Cache key', '2.110', $cache->getID(), 1, 'resolved
 $pages = reseed_task($actor, $root, 'Q List pagination', '2.120', $speed->getID(), 5, 'open');
 $cursor = reseed_task($actor, $root, 'Q Cursor', '2.120', $pages->getID(), 2, 'open');
 reseed_task($actor, $root, 'Q Stable order', '2.130', $cursor->getID(), 1, 'open');
+$warmup = reseed_task($actor, $root, 'Q Cache warmup', '2.120', $speed->getID(), 3, 'open');
+$warmup_loader = reseed_task($actor, $root, 'Q Warmup loader', '2.120', $warmup->getID(), 2, 'open');
+reseed_task($actor, $root, 'Q Warmup metrics', '2.120', $warmup_loader->getID(), 1, 'open');
+reseed_task($actor, $root, 'Q Warmup spec', '2.120', $warmup->getID(), 1, 'resolved');
+reseed_task($actor, $root, 'Q Warmup rollout', '2.130', $warmup->getID(), 2, 'open');
 reseed_task($actor, $root, 'Q Asset pipeline', '2.150', $speed->getID(), 8, 'open');
 
 $csv = reseed_task($actor, $root, 'Q CSV parser', '2.130', $import->getID(), 5, 'open');

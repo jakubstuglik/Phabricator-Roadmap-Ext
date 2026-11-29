@@ -319,6 +319,7 @@ button, input { font: inherit; color: inherit; }
   color: #fff;
 }
 .rm-placeholder {
+  position: relative;
   flex: 0 0 auto;
   margin: 0;
   border: 2px dashed #3d5a80;
@@ -328,10 +329,14 @@ button, input { font: inherit; color: inherit; }
   box-sizing: border-box;
   padding: 8px 10px;
 }
+.rm-placeholder.is-subtree {
+  margin-bottom: 16px;
+}
 .rm-placeholder > * { pointer-events: none; }
 .rm-ph-tag {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 11px;
   font-weight: 600;
@@ -348,8 +353,47 @@ button, input { font: inherit; color: inherit; }
   flex: 0 0 auto;
 }
 .rm-ph-label {
-  opacity: .82;
+  opacity: .84;
   white-space: nowrap;
+}
+.rm-ph-subcount {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(61, 90, 128, .16);
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.rm-placeholder.is-warn .rm-ph-subcount {
+  background: rgba(220, 38, 38, .14);
+}
+.rm-ph-stack {
+  position: absolute;
+  border: 2px dashed currentColor;
+  border-top: 0;
+  background: rgba(61, 90, 128, .1);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.rm-placeholder.is-warn .rm-ph-stack {
+  background: rgba(220, 38, 38, .09);
+}
+.rm-ph-stack-1 {
+  left: 8px;
+  right: 8px;
+  bottom: -8px;
+  height: 7px;
+  border-radius: 0 0 7px 7px;
+  opacity: .85;
+}
+.rm-ph-stack-2 {
+  left: 16px;
+  right: 16px;
+  bottom: -14px;
+  height: 6px;
+  border-radius: 0 0 6px 6px;
+  opacity: .58;
 }
 .rm-placeholder.is-warn {
   border-color: #dc2626;
@@ -397,6 +441,20 @@ button, input { font: inherit; color: inherit; }
 }
 .rm-drag-hint.is-warn {
   background: rgba(180, 83, 9, .95);
+}
+.rm-drag-hint.is-subtree {
+  background: rgba(29, 78, 137, .95);
+}
+.rm-card.is-dragging {
+  opacity: .42;
+}
+.rm-drag-ghost {
+  position: fixed;
+  z-index: 55;
+  pointer-events: none;
+  opacity: .86;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, .22);
+  transform: rotate(.6deg);
 }
 .rm-idlink { color: #1d4e89; text-decoration: none; font-weight: 650; }
 .rm-idlink:hover { text-decoration: underline; }

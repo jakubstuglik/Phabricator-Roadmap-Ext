@@ -291,6 +291,93 @@ async function run() {
     assert.deepStrictEqual(t2After.releases, ["2.120"]);
   });
 
+  await test("place with withSubtasks=true moves only same-release open descendants", async function () {
+    var editedPhids = [];
+    var tasksByPhid = {
+      "PHID-TASK-1": {
+        id: "1", phid: "PHID-TASK-1", title: "Root", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: ["PHID-TASK-2"], auxiliary: {}, description: "RoadmapPhabricatorRender releases:2.#"
+      },
+      "PHID-TASK-2": {
+        id: "2", phid: "PHID-TASK-2", title: "Parent 2120", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: ["PHID-TASK-20", "PHID-TASK-22", "PHID-TASK-23"], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-20": {
+        id: "20", phid: "PHID-TASK-20", title: "Open Child 2120", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: ["PHID-TASK-21"], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-21": {
+        id: "21", phid: "PHID-TASK-21", title: "Open Grandchild 2120", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-22": {
+        id: "22", phid: "PHID-TASK-22", title: "Closed Child 2120", status: "resolved", statusName: "Resolved",
+        isClosed: true, priority: "Normal", projectPHIDs: ["PHID-PROJ-2120"],
+        dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-23": {
+        id: "23", phid: "PHID-TASK-23", title: "Open Child Other Release 2130", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2130"],
+        dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      }
+    };
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query") {
+        var out = {};
+        if (params.ids) {
+          Object.keys(tasksByPhid).forEach(function (k) {
+            if (params.ids.indexOf(Number(tasksByPhid[k].id)) !== -1) { out[k] = tasksByPhid[k]; }
+          });
+        } else if (params.phids) {
+          params.phids.forEach(function (p) { if (tasksByPhid[p]) { out[p] = tasksByPhid[p]; } });
+        }
+        return out;
+      }
+      if (method === "edge.search") { return { data: [] }; }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-2120": { phid: "PHID-PROJ-2120", name: "2.120" },
+            "PHID-PROJ-2130": { phid: "PHID-PROJ-2130", name: "2.130" },
+            "PHID-PROJ-2140": { phid: "PHID-PROJ-2140", name: "2.140" }
+          }
+        };
+      }
+      if (method === "user.query") { return []; }
+      if (method === "project.search") {
+        return {
+          data: [
+            { phid: "PHID-PROJ-2120", fields: { name: "2.120" } },
+            { phid: "PHID-PROJ-2130", fields: { name: "2.130" } },
+            { phid: "PHID-PROJ-2140", fields: { name: "2.140" } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "maniphest.edit") {
+        editedPhids.push(params.objectIdentifier);
+        var tObj = tasksByPhid[params.objectIdentifier];
+        if (tObj) {
+          tObj.projectPHIDs = ["PHID-PROJ-2140"];
+        }
+        return { object: { phid: params.objectIdentifier } };
+      }
+      return {};
+    };
+
+    await cg.applyMutation(mockCall, 1, {
+      action: "place", taskId: 2, parentId: 1, release: "2.140", withSubtasks: true
+    }, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+
+    assert.deepStrictEqual(editedPhids.sort(), ["PHID-TASK-2", "PHID-TASK-20", "PHID-TASK-21"]);
+    assert.deepStrictEqual(tasksByPhid["PHID-TASK-22"].projectPHIDs, ["PHID-PROJ-2120"]);
+    assert.deepStrictEqual(tasksByPhid["PHID-TASK-23"].projectPHIDs, ["PHID-PROJ-2130"]);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }
