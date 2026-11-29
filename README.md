@@ -58,7 +58,7 @@ A card is indented only when its parent is in the same release. That card shows 
 
 When a parent or direct subtask lives in another release, the card shows a breadcrumb chain: external ancestors on the left, the tile's own framed ID, and direct other-release subtasks as a comma-separated list sorted by release and task number. Clicking any ID scrolls the target tile fully into view (below the sticky column header), unfolds its column and same-release ancestors if needed, and flashes the whole tile.
 
-The **+** button on the right opens the details panel. When a tile has same-release subtasks, its fold arrow sits above **+**. The **Enlarge** button expands the embedded board over the Phabricator page in place without reloading the iframe or losing filters and scroll state.
+The **+** button on the right opens the details panel. Each tile shows its assigned owner's username (or `(none)` when unassigned) alongside its effort days and status badge. When a tile has same-release subtasks, its fold arrow sits above **+**. The **Enlarge** button expands the embedded board over the Phabricator page in place without reloading the iframe or losing filters and scroll state.
 
 ![Unfolded board with 2.110 opened and Show all active, showing nested subtasks, struck-through closed titles, and cross-release arrows.](docs/screenshots/open.png)
 

@@ -112,7 +112,7 @@ def sample_fixture_data(editable=True):
             },
             {
                 "id": 12, "phid": "PHID-TASK-12", "monogram": "T12", "title": "Future Target",
-                "status": "open", "statusName": "Open", "closed": False, "owner": "carol",
+                "status": "open", "statusName": "Open", "closed": False, "owner": None,
                 "priority": "Low", "priorityValue": 25, "points": None, "due": None,
                 "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
                 "releases": ["2.130"], "subtaskIds": [], "parentIds": [1],
@@ -154,6 +154,15 @@ def run_standalone_tests(browser):
     t_assert(
         t11_card.count() == 1 and t11_card.is_visible(),
         "Open child T11 stays visible on fresh load when closed parent T10 is collapsed and Open only is active",
+    )
+    # Task tile displays assigned owner username, or (none) when unassigned
+    t_assert(
+        page.locator('.rm-card[data-id="11"] .rm-owner').text_content() == "bob",
+        "Assigned task tile T11 displays owner username 'bob'",
+    )
+    t_assert(
+        page.locator('.rm-card[data-id="12"] .rm-owner').text_content() == "(none)",
+        "Unassigned task tile T12 displays '(none)'",
     )
     # Clicking Show all reveals T10 with its nest still collapsed (First level default)
     only_2120.click()
