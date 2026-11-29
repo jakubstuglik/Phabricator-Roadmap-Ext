@@ -2,6 +2,8 @@
 
 A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **zero database migrations** and **zero edits to core Phabricator files**. Maniphest tasks, subtask edges, project tags, and custom fields remain the single source of truth.
 
+![Roadmap board rendered directly inside a Phabricator task description (T34 Quality program), replacing the stock task graph.](docs/screenshots/embedded-task.png)
+
 ## Key Features
 
 - **Zero-schema Maniphest embed:** Add the single line `RoadmapPhabricatorRender` to any task description to render its interactive release board in place, hide the stock Related Objects task graph, and fold noisy non-comment history updates while leaving comments untouched.
