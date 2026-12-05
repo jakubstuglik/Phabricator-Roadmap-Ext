@@ -4,9 +4,12 @@
 
   var params = new URLSearchParams(window.location.search);
   var taskId = parseInt(params.get("task") || "0", 10);
+  var boardId = parseInt(params.get("board") || "0", 10);
   var origin = params.get("origin") || "";
   var triggerPattern = params.get("triggerPattern") || "";
   var triggerDays = params.get("triggerDays") || "";
+  var activeClosedReleases = [];
+  var activeClosedColumns = [];
 
   var statusEl = document.getElementById("rm-ext-status");
   var appEl = document.getElementById("rm-app");
@@ -16,6 +19,13 @@
   var hostStateListeners = [];
   var refreshListeners = [];
   var pendingEditReturn = false;
+  var mutateChain = Promise.resolve();
+
+  function enqueueMutate(fn) {
+    var next = mutateChain.then(fn, fn);
+    mutateChain = next.catch(function () {});
+    return next;
+  }
 
   function showError(msg) {
     statusEl.textContent = "Roadmap error: " + msg;
@@ -66,10 +76,26 @@
     toggleFullscreen: function () {
       postToHost("toggleFullscreen");
     },
+    closeOverlay: function () {
+      postToHost("closeWorkboardOverlay");
+    },
     markEditOpened: function () {
       pendingEditReturn = true;
     },
-    loadGraph: function (overridePattern) {
+    loadGraph: function (overridePattern, extraOpts) {
+      if (boardId > 0) {
+        var bReq = {
+          type: "loadWorkboardGraph",
+          origin: origin,
+          boardId: boardId,
+          closedReleases: (extraOpts && Array.isArray(extraOpts.closedReleases)) ? extraOpts.closedReleases : activeClosedReleases,
+          closedColumns: (extraOpts && Array.isArray(extraOpts.closedColumns)) ? extraOpts.closedColumns : activeClosedColumns
+        };
+        if (overridePattern !== undefined) {
+          bReq.overridePattern = overridePattern;
+        }
+        return sendBg(bReq);
+      }
       var req = {
         type: "loadGraph",
         origin: origin,
@@ -83,13 +109,39 @@
       return sendBg(req);
     },
     mutate: function (payload) {
-      return sendBg({
-        type: "mutate",
-        origin: origin,
-        rootId: taskId,
-        triggerPattern: triggerPattern || null,
-        triggerDays: triggerDays || null,
-        payload: payload
+      return enqueueMutate(function () {
+        if (boardId > 0) {
+          var p = payload ? Object.assign({}, payload) : {};
+          if (p.action === "reload") {
+            if (Array.isArray(p.closedReleases)) {
+              activeClosedReleases = p.closedReleases.slice();
+            }
+            if (Array.isArray(p.closedColumns)) {
+              activeClosedColumns = p.closedColumns.slice();
+            }
+          } else {
+            if (!Array.isArray(p.closedReleases) && activeClosedReleases.length) {
+              p.closedReleases = activeClosedReleases.slice();
+            }
+            if (!Array.isArray(p.closedColumns) && activeClosedColumns.length) {
+              p.closedColumns = activeClosedColumns.slice();
+            }
+          }
+          return sendBg({
+            type: "mutateWorkboard",
+            origin: origin,
+            boardId: boardId,
+            payload: p
+          });
+        }
+        return sendBg({
+          type: "mutate",
+          origin: origin,
+          rootId: taskId,
+          triggerPattern: triggerPattern || null,
+          triggerDays: triggerDays || null,
+          payload: payload
+        });
       });
     },
     listUsers: function () {
@@ -131,8 +183,8 @@
     }
   });
 
-  if (!taskId || !origin) {
-    showError("Missing task or Phabricator origin.");
+  if ((!taskId && !boardId) || !origin) {
+    showError("Missing task/workboard ID or Phabricator origin.");
     return;
   }
 

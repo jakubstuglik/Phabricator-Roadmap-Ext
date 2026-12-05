@@ -159,10 +159,10 @@
       No Phabricator profile matches this tab. Add your Phabricator URL and Conduit API token in Settings.
     </div>
     <div id="state-not-task" class="notice" hidden>
-      Open any Maniphest task page (<code>/T123</code>) to toggle roadmap rendering.
+      Open any Maniphest task page (<code>/T123</code>) or project workboard (<code>/project/board/10/</code>) to toggle roadmap rendering.
     </div>
     <div id="state-server" class="notice" hidden>
-      This task is already rendered by the Phabricator server extension. Chrome extension stepped aside automatically.
+      This page is already rendered by the Phabricator server extension. Chrome extension stepped aside automatically.
     </div>
     <div id="state-controls" hidden>
       <div class="row">
@@ -170,15 +170,15 @@
           <div id="task-heading" class="task-label">T0</div>
           <div id="task-sub" class="muted">Render roadmap inline</div>
         </div>
-        <label class="switch" title="Render roadmap on this task">
+        <label class="switch" title="Toggle roadmap view">
           <input type="checkbox" id="toggle-render">
           <span class="slider"></span>
         </label>
       </div>
       <div class="field" id="pattern-wrap">
-        <label for="pattern-select">Release pattern for this task</label>
+        <label id="pattern-label" for="pattern-select">Release pattern</label>
         <select id="pattern-select">
-          <option value="">Auto (match task tree)</option>
+          <option value="">Auto-detect</option>
         </select>
       </div>
     </div>

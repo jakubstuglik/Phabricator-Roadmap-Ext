@@ -34,12 +34,16 @@ importScripts("conduit_graph.js");
     var data = await chrome.storage.local.get({
       profiles: [],
       taskRender: {},
-      taskPattern: {}
+      taskPattern: {},
+      boardRender: {},
+      boardPattern: {}
     });
     return {
       profiles: Array.isArray(data.profiles) ? data.profiles : [],
       taskRender: (data.taskRender && typeof data.taskRender === "object") ? data.taskRender : {},
-      taskPattern: (data.taskPattern && typeof data.taskPattern === "object") ? data.taskPattern : {}
+      taskPattern: (data.taskPattern && typeof data.taskPattern === "object") ? data.taskPattern : {},
+      boardRender: (data.boardRender && typeof data.boardRender === "object") ? data.boardRender : {},
+      boardPattern: (data.boardPattern && typeof data.boardPattern === "object") ? data.boardPattern : {}
     };
   }
 
@@ -64,6 +68,23 @@ importScripts("conduit_graph.js");
     return origin + "#T" + Number(taskId);
   }
 
+  function boardStorageKey(origin, boardId) {
+    return origin + "#B" + Number(boardId);
+  }
+
+  function matchPatternForUrl(urlStr) {
+    try {
+      var u = new URL(String(urlStr || "").trim());
+      if (u.protocol !== "http:" && u.protocol !== "https:") {
+        return null;
+      }
+      // Chrome match patterns forbid explicit port numbers (e.g. :8088).
+      return u.protocol + "//" + u.hostname + "/*";
+    } catch (err) {
+      return null;
+    }
+  }
+
   async function syncContentScripts() {
     var store = await loadStore();
     var matchSet = {};
@@ -72,9 +93,9 @@ importScripts("conduit_graph.js");
       if (!p || p.enabled === false) {
         continue;
       }
-      var origin = normalizeOrigin(p.baseUrl);
-      if (origin) {
-        matchSet[origin + "/*"] = true;
+      var pat = matchPatternForUrl(p.baseUrl);
+      if (pat) {
+        matchSet[pat] = true;
       }
     }
     var matches = Object.keys(matchSet);
@@ -114,13 +135,13 @@ importScripts("conduit_graph.js");
     }
   });
 
-  // Fallback injection when navigating directly to a configured Phabricator task page
+  // Fallback injection when navigating directly to a configured Phabricator task or workboard page
   // right after adding a profile (in case the tab was already open).
   chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
     if (changeInfo.status !== "complete" || !tab || !tab.url) {
       return;
     }
-    if (!/\/T[1-9]\d*(?:[/?#]|$)/.test(tab.url)) {
+    if (!/\/T[1-9]\d*(?:[/?#]|$)/.test(tab.url) && !/\/project\/board\/[1-9]\d*(?:[/?#]|$)/.test(tab.url)) {
       return;
     }
     loadStore().then(function (store) {
@@ -166,10 +187,19 @@ importScripts("conduit_graph.js");
         return { matched: false };
       }
       var origin = normalizeOrigin(profile.baseUrl);
+      var boardId = Number(msg.boardId || 0);
       var taskId = Number(msg.taskId || 0);
-      var key = taskStorageKey(origin, taskId);
-      var pinnedPref = store.taskRender.hasOwnProperty(key) ? store.taskRender[key] : null;
-      var overridePattern = store.taskPattern[key] || null;
+      var pinnedPref = null;
+      var overridePattern = null;
+      if (boardId > 0) {
+        var bKey = boardStorageKey(origin, boardId);
+        pinnedPref = store.boardRender.hasOwnProperty(bKey) ? store.boardRender[bKey] : null;
+        overridePattern = store.boardPattern[bKey] || null;
+      } else {
+        var key = taskStorageKey(origin, taskId);
+        pinnedPref = store.taskRender.hasOwnProperty(key) ? store.taskRender[key] : null;
+        overridePattern = store.taskPattern[key] || null;
+      }
       var patterns = RoadmapConduitGraph.parsePatternList(profile.patterns);
       return {
         matched: true,
@@ -182,6 +212,123 @@ importScripts("conduit_graph.js");
         patterns: patterns,
         pinnedPref: pinnedPref,
         overridePattern: overridePattern
+      };
+    }
+
+    if (type === "setBoardRender") {
+      var sb1 = await loadStore();
+      var ob1 = normalizeOrigin(msg.origin);
+      if (!ob1 || !msg.boardId) {
+        throw new Error("Missing origin or boardId");
+      }
+      var kb1 = boardStorageKey(ob1, msg.boardId);
+      if (msg.enabled === null) {
+        delete sb1.boardRender[kb1];
+      } else {
+        sb1.boardRender[kb1] = !!msg.enabled;
+      }
+      await chrome.storage.local.set({ boardRender: sb1.boardRender });
+      if (msg.tabId) {
+        try {
+          await chrome.tabs.sendMessage(msg.tabId, {
+            type: "renderSettingChanged",
+            boardId: Number(msg.boardId),
+            enabled: msg.enabled
+          });
+        } catch (errSend) {
+          try {
+            await chrome.scripting.executeScript({
+              target: { tabId: msg.tabId },
+              files: ["content.js"]
+            });
+          } catch (errExec) {
+            // Ignore non-injectable pages.
+          }
+        }
+      }
+      return { ok: true };
+    }
+
+    if (type === "setBoardPattern") {
+      var sb2 = await loadStore();
+      var ob2 = normalizeOrigin(msg.origin);
+      if (!ob2 || !msg.boardId) {
+        throw new Error("Missing origin or boardId");
+      }
+      var kb2 = boardStorageKey(ob2, msg.boardId);
+      if (!msg.pattern) {
+        delete sb2.boardPattern[kb2];
+      } else {
+        sb2.boardPattern[kb2] = String(msg.pattern).trim();
+      }
+      await chrome.storage.local.set({ boardPattern: sb2.boardPattern });
+      if (msg.tabId) {
+        chrome.tabs.sendMessage(msg.tabId, {
+          type: "refreshBoard",
+          boardId: Number(msg.boardId),
+          overridePattern: msg.pattern || null
+        }).catch(function () {});
+      }
+      return { ok: true };
+    }
+
+    if (type === "loadWorkboardGraph") {
+      var sb3 = await loadStore();
+      var pb3 = findProfileForUrl(sb3.profiles, msg.origin);
+      if (!pb3 || !pb3.token) {
+        throw new Error("No Conduit API token configured for " + msg.origin);
+      }
+      var baseB3 = normalizeBaseUrl(pb3.baseUrl);
+      var keyB3 = boardStorageKey(normalizeOrigin(pb3.baseUrl), msg.boardId);
+      var overridePatB3 = msg.overridePattern !== undefined
+        ? msg.overridePattern
+        : (sb3.boardPattern[keyB3] || null);
+      var callB3 = RoadmapConduitGraph.makeConduitClient(baseB3, pb3.token);
+      var wGraph = await RoadmapConduitGraph.loadWorkboardGraph(callB3, Number(msg.boardId), {
+        baseUrl: baseB3,
+        patterns: pb3.patterns,
+        overridePattern: overridePatB3 || null,
+        daysField: pb3.daysField || null,
+        closedReleases: Array.isArray(msg.closedReleases) ? msg.closedReleases : [],
+        closedColumns: Array.isArray(msg.closedColumns) ? msg.closedColumns : []
+      });
+      return {
+        ok: true,
+        graph: wGraph,
+        matchedPattern: wGraph.pattern,
+        availablePatterns: RoadmapConduitGraph.parsePatternList(pb3.patterns)
+      };
+    }
+
+    if (type === "mutateWorkboard") {
+      var sb4 = await loadStore();
+      var pb4 = findProfileForUrl(sb4.profiles, msg.origin);
+      if (!pb4 || !pb4.token) {
+        throw new Error("No Conduit API token configured for " + msg.origin);
+      }
+      var baseB4 = normalizeBaseUrl(pb4.baseUrl);
+      var keyB4 = boardStorageKey(normalizeOrigin(pb4.baseUrl), msg.boardId);
+      if (msg.payload && msg.payload.action === "reload" && msg.payload.pattern !== undefined) {
+        var nextPat = String(msg.payload.pattern || "").trim();
+        if (nextPat) {
+          sb4.boardPattern[keyB4] = nextPat;
+        } else {
+          delete sb4.boardPattern[keyB4];
+        }
+        await chrome.storage.local.set({ boardPattern: sb4.boardPattern });
+      }
+      var overridePatB4 = sb4.boardPattern[keyB4] || null;
+      var callB4 = RoadmapConduitGraph.makeConduitClient(baseB4, pb4.token);
+      var wRes = await RoadmapConduitGraph.applyWorkboardMutation(callB4, Number(msg.boardId), msg.payload, {
+        baseUrl: baseB4,
+        patterns: pb4.patterns,
+        overridePattern: overridePatB4 || null,
+        daysField: pb4.daysField || null
+      });
+      return {
+        ok: true,
+        graph: wRes.graph,
+        createdId: wRes.createdId
       };
     }
 

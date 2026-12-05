@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-05
+
+### Added
+- **Workboard Roadmap & PM Planning Mode (Phabricator Server Extension + Chrome Extension):**
+  - View and plan any Phabricator project workboard (workflows & backlogs with 200–600+ tasks across multiple columns and owners) as an interactive release roadmap — available at `/roadmap/board/<project_id>/` (with a zero-core-edit high-contrast **`Roadmap View`** pill in Phabricator's top bar on `/project/board/<id>/` and `/project/view/<id>/`) and inline via the Chrome extension's **`Roadmap View`** toggle button and toolbar popup on `/project/board/<id>/`.
+  - **Scale-safe loading:** Loads open project tasks by default (capped at 500, without crawling unbounded external subtrees — external parents/subtasks show as clickable `↗ Tnnn` links) plus a scoped **`+ Closed (N)`** popover to load closed/archived tasks for chosen release(s) and/or column(s).
+  - **Smart release pattern auto-detection & Current Release picker:** Automatically detects versioned release tags (including parenthesized/spaced patterns like `REL (2.#)`), lets you switch patterns live from the header, and provides a remembered **Current Release** selector.
+  - **High-scale workboard ergonomics:** Independently scrollable release columns (preserving every column's scroll position across re-renders and cross-release breadcrumb jumps), color-coded workboard column badges and filter pills (`All columns`, `Incoming`, `Backlog`, `Sprint`, etc.), `No release` triage sorting (`Priority`, `Workboard column`, `Unassigned first`, `Newest`), progressive 50-branch initial render cap (`Show 50 more` / `All`), **Tag** dropdown, **Needs Triage** / **Unassigned** / **Roadmaps** chips (hiding non-matching branches cleanly in workboard mode), and an accurate board completion bar reflecting closed tasks even when archived cards are unloaded.
+  - **`+ New Roadmap` modal & `Set column`:** Create new roadmap epics or tasks directly on the workboard with release, column, owner, priority, effort, and `Mark as Roadmap` pre-wired; move cards between workboard columns via a 2-click inline popover on the card's column badge or the task context menu.
+- **New Shared PM Actions (both Workboard & Single-Task Roadmap modes):**
+  - **2-click inline `Assign to…`** popover on every card's owner badge (plus **`Assign to…`** in the task context menu).
+  - **Searchable `Set parent…`** picker in the task context menu (with `Showing 50 of N — click to show all` expansion) to attach a task under any roadmap/task or detach to top level (`parentId = 0` on workboards) while preserving external parents outside the board.
+  - **`Mark as Roadmap`** in the task context menu (appends `RoadmapPhabricatorRender` + active release pattern to the task description).
+- **200-Task Multi-User Synthetic Demo Workboard (`docker/phabricator/seed_workboard.php`):** Seeds a 100% synthetic `Core Workflow` project with 7 columns, 7 users, 6 `REL (2.#)` releases, 7 category tags, 4 nested roadmap epics, and 200 tasks for local testing.
+
+### Fixed
+- **Rapid consecutive inline edits race condition:** Added monotonic `writeSeq` response gating in `lib/roadmap.js` and serialized Conduit mutation queuing in `chrome-extension/board.js` so overlapping saves never overwrite newer optimistic edits with an earlier stale graph snapshot.
+- **Chrome extension content-script matching on non-standard ports & reloaded tabs:** Stripped explicit port numbers from MV3 `registerContentScripts` match patterns and added a versioned runtime script token (`SCRIPT_TOKEN`) so toggling the extension on already-open tabs after reloading works cleanly.
+
 ## [1.3.0] - 2026-11-29
 
 ### Added

@@ -42,6 +42,9 @@ final class RoadmapApplication extends PhabricatorApplication {
   public function getRoutes() {
     return array(
       '/roadmap/' => array(
+        'board/embed/(?P<id>[1-9]\d*)/' => 'RoadmapWorkboardViewController',
+        'board/api/(?P<id>[1-9]\d*)/' => 'RoadmapWorkboardAPIController',
+        'board/(?P<id>[1-9]\d*)/' => 'RoadmapWorkboardViewController',
         'embed/(?P<id>0|[1-9]\d*)/' => 'RoadmapViewController',
         'asset/(?P<name>app\.js|app\.css)' => 'RoadmapAssetController',
         'api/(?P<id>[1-9]\d*)/' => 'RoadmapAPIController',

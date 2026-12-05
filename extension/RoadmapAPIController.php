@@ -94,6 +94,19 @@ final class RoadmapAPIController extends PhabricatorController {
             idx($payload, 'toRelease'),
             $pattern,
             $days);
+        } else if ($action === 'assign') {
+          RoadmapGraph::assign(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            idx($payload, 'ownerPHID'));
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
+        } else if ($action === 'markRoadmap') {
+          $eff_pattern = RoadmapGraph::releasePatternFor($viewer, $id, $pattern);
+          RoadmapGraph::markRoadmap(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            $eff_pattern);
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
         } else {
           $graph = null;
         }

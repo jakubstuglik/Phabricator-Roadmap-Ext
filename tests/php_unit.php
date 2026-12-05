@@ -108,6 +108,11 @@ t_eq(roadmap_is_release_name('2.110', '2.100,2.120,2.140'), false, 'comma list r
 t_eq(roadmap_is_release_name('Q2-2026', 'Q?-2026'), true, '? matches single char');
 t_eq(roadmap_is_release_name('Q10-2026', 'Q?-2026'), false, '? rejects two chars');
 t_eq(roadmap_is_release_name('Release-3', 'Sprint-*,Release-*'), true, 'comma list of globs matches second branch');
+t_eq(roadmap_is_release_name('REL (2.120)', 'REL (2.#)'), true, 'parenthesized release glob matches REL (2.120)');
+t_eq(roadmap_is_release_name('REL (2.notes)', 'REL (2.#)'), false, 'parenthesized release glob rejects non-digits');
+t_eq(roadmap_release_prefix('REL (2.#)'), 'REL (2.', 'glob prefix preserves spaces and parentheses');
+$p_paren = roadmap_parse_trigger_line('RoadmapPhabricatorRender releases:"REL (2.#)"');
+t_assert(is_array($p_paren) && $p_paren['pattern'] === 'REL (2.#)', 'quoted trigger line parses parenthesized release pattern');
 
 // 2. Code fence ignoring in roadmap_has_trigger / pattern / days extraction
 $doc_with_fence = "How to embed:\n\n```\nRoadmapPhabricatorRender releases:Fake-* days:fake.field\n```\n\nNormal text.";

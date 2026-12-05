@@ -30,11 +30,20 @@
   var filterState = {
     query: "",
     owner: "",
+    tag: "",
+    columns: {},
+    triage: false,
+    unassigned: false,
+    roadmaps: false,
     unestimated: false,
     hot: false,
-    risks: false,
-    stale: false
+    stale: false,
+    risks: false
   };
+  var selectedCurrentRelease = "";
+  var unplannedSort = "priority";
+  var columnRenderLimit = {};
+  var scrollDrawRaf = 0;
   var activeFilterMatches = null;
   var filterOpenAncestors = {};
   var filterOpenColumns = {};
@@ -49,12 +58,14 @@
   var dragHint = null;
   var suppressContextUntil = 0;
   var fibPop = null;
+  var quickPop = null;
   var dropWireSvg = null;
   var dropParentEl = null;
   var ptrPending = null;
   var ptrDragging = false;
   var ptrGhost = null;
   var ptrCardEl = null;
+  var writeSeq = 0;
   //</edit>
 
   rebuildIndex();
@@ -101,6 +112,7 @@
     animateKnownNests();
     window.setTimeout(render, 360);
   });
+  initWorkboardCurrentRelease();
   seedFolds();
   initV2Controls();
   var editFocus = applyEditFocus();
@@ -111,6 +123,9 @@
     //<edit>
     if (fibPop && !fibPop.contains(event.target)) {
       closeFibPop();
+    }
+    if (quickPop && !quickPop.contains(event.target)) {
+      closeQuickPop();
     }
     //</edit>
     if (menu.hidden || menu.contains(event.target)) {
@@ -127,6 +142,7 @@
       closeHelpPop();
       //<edit>
       closeFibPop();
+      closeQuickPop();
       //</edit>
       if (typing && event.target.className && event.target.className.indexOf("rm-search") !== -1) {
         if (filterState.query) {
@@ -306,16 +322,70 @@
     return false;
   }
 
+  function isWorkboard() {
+    return DATA.boardType === "workboard";
+  }
+
+  function boardKey() {
+    return isWorkboard() ? ("wb-" + (DATA.projectId || 0)) : String(DATA.rootId || 0);
+  }
+
+  function initWorkboardCurrentRelease() {
+    if (!isWorkboard()) {
+      selectedCurrentRelease = "";
+      return;
+    }
+    var saved = "";
+    try {
+      saved = localStorage.getItem("rm-wb-cur-" + (DATA.projectId || 0)) || "";
+    } catch (error) {
+      saved = "";
+    }
+    var valid = false;
+    var rels = DATA.releases || [];
+    for (var i = 0; i < rels.length; i++) {
+      if (rels[i].name === saved) {
+        valid = true;
+        break;
+      }
+    }
+    selectedCurrentRelease = valid ? saved : (DATA.currentRelease || "");
+  }
+
+  function setWorkboardCurrentRelease(name) {
+    selectedCurrentRelease = name || "";
+    try {
+      if (selectedCurrentRelease) {
+        localStorage.setItem("rm-wb-cur-" + (DATA.projectId || 0), selectedCurrentRelease);
+      } else {
+        localStorage.removeItem("rm-wb-cur-" + (DATA.projectId || 0));
+      }
+    } catch (error) {
+      // Ignore storage error.
+    }
+    // Re-sync past column folds so past releases fold neatly and current/future stay open
+    var names = releaseNames();
+    for (var i = 0; i < names.length; i++) {
+      if (releaseKind(names[i]) === "past") {
+        collapsedColumns[names[i]] = true;
+      } else {
+        delete collapsedColumns[names[i]];
+      }
+    }
+    persistFolds();
+    render();
+  }
+
   function foldKey() {
-    return "rm-fold3-" + DATA.rootId;
+    return "rm-fold3-" + boardKey();
   }
 
   function keepKey() {
-    return "rm-keep-" + DATA.rootId;
+    return "rm-keep-" + boardKey();
   }
 
   function editKey() {
-    return "rm-edit-" + DATA.rootId;
+    return "rm-edit-" + boardKey();
   }
 
   function readFoldBlob() {
@@ -357,9 +427,13 @@
     var names = releaseNames();
     collapsedColumns = {};
     openOnly = {};
-    openOnly[""] = true;
+    if (!isWorkboard()) {
+      openOnly[""] = true;
+    }
     for (i = 0; i < names.length; i++) {
-      openOnly[names[i]] = true;
+      if (!isWorkboard()) {
+        openOnly[names[i]] = true;
+      }
       if (releaseKind(names[i]) === "past") {
         collapsedColumns[names[i]] = true;
       }
@@ -398,6 +472,10 @@
   }
 
   function currentReleases() {
+    if (isWorkboard()) {
+      var pick = selectedCurrentRelease || DATA.currentRelease || "";
+      return pick ? [pick] : [];
+    }
     var root = rootTask();
     if (!root || !root.releases) {
       return [];
@@ -433,6 +511,16 @@
     var seen = {};
     var i;
     var rel;
+    if (isWorkboard()) {
+      var relRows = DATA.releases || [];
+      for (i = 0; i < relRows.length; i++) {
+        rel = relRows[i] && relRows[i].name;
+        if (rel && !seen[rel]) {
+          seen[rel] = true;
+          names.push(rel);
+        }
+      }
+    }
     for (i = 0; i < DATA.tasks.length; i++) {
       rel = primaryRelease(DATA.tasks[i]);
       if (!rel || seen[rel]) {
@@ -593,7 +681,7 @@
   }
 
   function compactStorageKey() {
-    return "roadmap-compact:" + DATA.rootId;
+    return "roadmap-compact:" + boardKey();
   }
 
   function applyCompactClass() {
@@ -672,6 +760,9 @@
   }
 
   function initV2Controls() {
+    if (app && isWorkboard() && app.className.indexOf("is-workboard") === -1) {
+      app.className += (app.className ? " " : "") + "is-workboard";
+    }
     try {
       compactMode = sessionStorage.getItem(compactStorageKey()) === "1";
     } catch (error) {
@@ -679,6 +770,33 @@
     }
     var tools = document.querySelector(".rm-tools");
     if (tools && !document.getElementById("rm-compact")) {
+      //<edit>
+      if (isWorkboard() && canEdit()) {
+        var newRmBtn = document.createElement("button");
+        newRmBtn.type = "button";
+        newRmBtn.id = "rm-new-roadmap";
+        newRmBtn.className = "rm-text rm-btn-accent";
+        newRmBtn.textContent = "+ New Roadmap";
+        newRmBtn.title = "Create a new roadmap epic task on this workboard";
+        newRmBtn.addEventListener("click", function () {
+          openWorkboardCreateModal(null, currentReleases()[0] || "", true);
+        });
+        tools.insertBefore(newRmBtn, tools.firstChild);
+
+        var closedBtn = document.createElement("button");
+        closedBtn.type = "button";
+        closedBtn.id = "rm-closed-btn";
+        closedBtn.className = "rm-text";
+        closedBtn.textContent = "+ Closed";
+        closedBtn.hidden = true;
+        closedBtn.title = "Load closed/archived tasks for specific releases or columns";
+        closedBtn.addEventListener("click", function (event) {
+          event.stopPropagation();
+          openClosedLoaderPop(closedBtn);
+        });
+        tools.insertBefore(closedBtn, newRmBtn.nextSibling);
+      }
+      //</edit>
       var wBtn = document.createElement("button");
       wBtn.type = "button";
       wBtn.id = "rm-workload";
@@ -722,6 +840,13 @@
     var header = document.querySelector(".rm-top");
     var scrollEl = document.querySelector(".rm-scroll");
     if (header && scrollEl && !document.getElementById("rm-filterbar")) {
+      if (isWorkboard() && !document.getElementById("rm-colbar")) {
+        var colBar = document.createElement("div");
+        colBar.className = "rm-colbar";
+        colBar.id = "rm-colbar";
+        header.parentNode.insertBefore(colBar, scrollEl);
+      }
+
       var bar = document.createElement("div");
       bar.className = "rm-filterbar";
       bar.id = "rm-filterbar";
@@ -730,7 +855,9 @@
       search.type = "search";
       search.className = "rm-search";
       search.id = "rm-search";
-      search.placeholder = "Filter by ID, title, owner\u2026  ( / )";
+      search.placeholder = isWorkboard()
+        ? "Filter by ID, title, owner, tag\u2026  ( / )"
+        : "Filter by ID, title, owner\u2026  ( / )";
       search.addEventListener("input", function () {
         filterState.query = search.value || "";
         render();
@@ -750,6 +877,20 @@
       });
       bar.appendChild(ownerSel);
 
+      var tagSel = document.createElement("select");
+      tagSel.className = "rm-owner-filter";
+      tagSel.id = "rm-tag-filter";
+      tagSel.title = "Filter by project tag";
+      tagSel.hidden = true;
+      tagSel.addEventListener("change", function () {
+        filterState.tag = tagSel.value || "";
+        render();
+        if (filterState.tag) {
+          window.setTimeout(scrollToFirstFilterMatch, 20);
+        }
+      });
+      bar.appendChild(tagSel);
+
       function makeChip(id, key, label) {
         var b = document.createElement("button");
         b.type = "button";
@@ -765,6 +906,11 @@
         });
         bar.appendChild(b);
         return b;
+      }
+      if (isWorkboard()) {
+        makeChip("rm-chip-triage", "triage", "Needs Triage");
+        makeChip("rm-chip-unassigned", "unassigned", "Unassigned");
+        makeChip("rm-chip-roadmaps", "roadmaps", "Roadmaps");
       }
       makeChip("rm-chip-unest", "unestimated", "Unestimated");
       makeChip("rm-chip-hot", "hot", "Hot / Blocked");
@@ -785,12 +931,18 @@
       clearBtn.addEventListener("click", function () {
         filterState.query = "";
         filterState.owner = "";
+        filterState.tag = "";
+        filterState.columns = {};
+        filterState.triage = false;
+        filterState.unassigned = false;
+        filterState.roadmaps = false;
         filterState.unestimated = false;
         filterState.hot = false;
         filterState.stale = false;
         filterState.risks = false;
         search.value = "";
         ownerSel.value = "";
+        tagSel.value = "";
         render();
       });
       bar.appendChild(clearBtn);
@@ -940,10 +1092,48 @@
     return isLate(task) || releaseKind(primaryRelease(task)) === "past";
   }
 
+  function isTaskTriage(task) {
+    return !!task && !task.isRoot && !task.locked && !isClosed(task) && task.priorityValue === 90;
+  }
+
+  function isTaskUnassigned(task) {
+    return !!task && !task.isRoot && !task.locked && !isClosed(task) && !task.owner;
+  }
+
+  function columnTone(name, phid) {
+    var n = String(name || "").toLowerCase();
+    if (/incoming|inbox|triage|new|request|intake/.test(n)) { return "violet"; }
+    if (/backlog|to\s*do|queue|icebox/.test(n)) { return "slate"; }
+    if (/sprint|ready|planned|next/.test(n)) { return "blue"; }
+    if (/doing|progress|active|wip|dev/.test(n)) { return "amber"; }
+    if (/hold|block|wait|pause|stuck/.test(n)) { return "red"; }
+    if (/deploy|review|qa|test|staging|verify/.test(n)) { return "teal"; }
+    if (/done|complete|ship|closed|archiv|resolved/.test(n)) { return "green"; }
+    var palette = ["indigo", "blue", "teal", "amber", "violet", "red", "green", "slate"];
+    var idx = columnOrderIndex(phid);
+    if (idx < 9999) {
+      return palette[idx % palette.length];
+    }
+    var h = 0;
+    for (var i = 0; i < n.length; i++) {
+      h = (h * 31 + n.charCodeAt(i)) & 0x7fffffff;
+    }
+    return palette[h % palette.length];
+  }
+
+  function hasColumnFilter() {
+    return Object.keys(filterState.columns || {}).length > 0;
+  }
+
   function hasActiveFilter() {
     return !!(
       (filterState.query && filterState.query.trim())
       || filterState.owner
+      || filterState.tag
+      || hasColumnFilter()
+      || filterState.triage
+      || filterState.unassigned
+      || filterState.roadmaps
       || filterState.unestimated
       || filterState.hot
       || filterState.stale
@@ -962,6 +1152,8 @@
         task.title || "",
         task.owner || "(none)",
         task.statusName || "",
+        task.columnName || "",
+        (task.tags || []).join(" "),
         (task.releases || []).join(" ")
       ].join(" ").toLowerCase();
       if (hay.indexOf(q) === -1) {
@@ -976,6 +1168,27 @@
       if (task.owner !== filterState.owner) {
         return false;
       }
+    }
+    if (filterState.tag) {
+      var tags = task.tags || [];
+      if (tags.indexOf(filterState.tag) === -1) {
+        return false;
+      }
+    }
+    if (hasColumnFilter()) {
+      var cPhid = task.columnPHID || "__none__";
+      if (!filterState.columns[cPhid]) {
+        return false;
+      }
+    }
+    if (filterState.triage && !isTaskTriage(task)) {
+      return false;
+    }
+    if (filterState.unassigned && !isTaskUnassigned(task)) {
+      return false;
+    }
+    if (filterState.roadmaps && !task.hasRoadmap) {
+      return false;
     }
     if (filterState.unestimated && !isTaskUnestimated(task)) {
       return false;
@@ -1003,7 +1216,12 @@
     var backTasks = 0;
     var overdue = 0;
     var spillover = 0;
+    var triageCount = 0;
+    var unassignedCount = 0;
+    var roadmapCount = 0;
     var owners = {};
+    var tagCounts = {};
+    var colCounts = {};
     var i;
     var t;
     for (i = 0; i < DATA.tasks.length; i++) {
@@ -1028,6 +1246,23 @@
       if (t.owner) {
         owners[t.owner] = true;
       }
+      if (t.columnPHID) {
+        colCounts[t.columnPHID] = (colCounts[t.columnPHID] || 0) + 1;
+      }
+      if (t.tags && t.tags.length) {
+        for (var ti = 0; ti < t.tags.length; ti++) {
+          tagCounts[t.tags[ti]] = (tagCounts[t.tags[ti]] || 0) + 1;
+        }
+      }
+      if (isTaskTriage(t)) {
+        triageCount++;
+      }
+      if (isTaskUnassigned(t)) {
+        unassignedCount++;
+      }
+      if (t.hasRoadmap) {
+        roadmapCount++;
+      }
       if (isTaskUnestimated(t)) {
         unest++;
       }
@@ -1042,6 +1277,52 @@
       }
       if (isTaskRisk(t)) {
         riskTasks++;
+      }
+    }
+
+    // Update dynamic workboard column filter strip
+    var colBar = document.getElementById("rm-colbar");
+    if (colBar && isWorkboard()) {
+      colBar.innerHTML = "";
+      var cols = DATA.columns || [];
+      if (cols.length) {
+        colBar.hidden = false;
+        var allSelected = !hasColumnFilter();
+        var allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "rm-col-chip" + (allSelected ? " on" : "");
+        allBtn.textContent = "All columns (" + total + ")";
+        allBtn.addEventListener("click", function () {
+          filterState.columns = {};
+          render();
+        });
+        colBar.appendChild(allBtn);
+        for (var ci = 0; ci < cols.length; ci++) {
+          (function (colDef) {
+            var cnt = colCounts[colDef.phid] || 0;
+            var isOn = !!filterState.columns[colDef.phid];
+            var tone = columnTone(colDef.name, colDef.phid);
+            var cb = document.createElement("button");
+            cb.type = "button";
+            cb.className = "rm-col-chip rm-ctone-" + tone + (isOn ? " on" : "") + (cnt === 0 ? " is-zero" : "");
+            cb.setAttribute("data-col-phid", colDef.phid);
+            var dot = document.createElement("span");
+            dot.className = "rm-col-dot";
+            cb.appendChild(dot);
+            cb.appendChild(document.createTextNode(colDef.name + " (" + cnt + ")"));
+            cb.addEventListener("click", function () {
+              if (filterState.columns[colDef.phid]) {
+                delete filterState.columns[colDef.phid];
+              } else {
+                filterState.columns[colDef.phid] = true;
+              }
+              render();
+            });
+            colBar.appendChild(cb);
+          })(cols[ci]);
+        }
+      } else {
+        colBar.hidden = true;
       }
     }
 
@@ -1082,7 +1363,14 @@
         topLeft.appendChild(healthEl);
       }
       healthEl.innerHTML = "";
-      var pct = total ? Math.round(100 * done / total) : 0;
+      var displayDone = done;
+      var displayTotal = total;
+      var displayOpen = total - done;
+      if (isWorkboard()) {
+        displayDone = Math.max(done, Number(DATA.closedAvailableCount || 0));
+        displayTotal = displayOpen + displayDone;
+      }
+      var pct = displayTotal ? Math.round(100 * displayDone / displayTotal) : 0;
       var bar = document.createElement("span");
       bar.className = "rm-health-bar";
       var barFill = document.createElement("i");
@@ -1092,7 +1380,8 @@
 
       var txt = document.createElement("span");
       txt.className = "rm-health-text";
-      txt.textContent = done + " / " + total + " done (" + pct + "%)"
+      txt.textContent = displayDone + " / " + displayTotal + " done (" + pct + "%)"
+        + (isWorkboard() ? (" \u00b7 " + displayOpen + " open") : "")
         + (openDays ? " \u00b7 " + openDays + "d open" : "");
       healthEl.appendChild(txt);
 
@@ -1138,6 +1427,45 @@
         ownerSel.appendChild(o);
       }
       ownerSel.value = prevOwner;
+    }
+
+    var tagSel = document.getElementById("rm-tag-filter");
+    if (tagSel) {
+      var tagNames = Object.keys(tagCounts).sort();
+      if (tagNames.length) {
+        tagSel.hidden = false;
+        var prevTag = filterState.tag;
+        tagSel.innerHTML = "";
+        var optAllTags = document.createElement("option");
+        optAllTags.value = "";
+        optAllTags.textContent = "All tags";
+        tagSel.appendChild(optAllTags);
+        for (i = 0; i < tagNames.length; i++) {
+          var to = document.createElement("option");
+          to.value = tagNames[i];
+          to.textContent = tagNames[i] + " (" + tagCounts[tagNames[i]] + ")";
+          tagSel.appendChild(to);
+        }
+        tagSel.value = prevTag;
+      } else {
+        tagSel.hidden = true;
+      }
+    }
+
+    var chipTriage = document.getElementById("rm-chip-triage");
+    if (chipTriage) {
+      chipTriage.textContent = "Needs Triage (" + triageCount + ")";
+      chipTriage.className = "rm-fchip" + (triageCount > 0 ? " is-triage" : "") + (filterState.triage ? " on" : "");
+    }
+    var chipUnassigned = document.getElementById("rm-chip-unassigned");
+    if (chipUnassigned) {
+      chipUnassigned.textContent = "Unassigned (" + unassignedCount + ")";
+      chipUnassigned.className = "rm-fchip" + (filterState.unassigned ? " on" : "");
+    }
+    var chipRoadmaps = document.getElementById("rm-chip-roadmaps");
+    if (chipRoadmaps) {
+      chipRoadmaps.textContent = "Roadmaps (" + roadmapCount + ")";
+      chipRoadmaps.className = "rm-fchip" + (filterState.roadmaps ? " on" : "");
     }
 
     var chipUnest = document.getElementById("rm-chip-unest");
@@ -1525,12 +1853,28 @@
     });
   }
 
+  function scheduleDrawLines() {
+    if (scrollDrawRaf) {
+      return;
+    }
+    scrollDrawRaf = window.requestAnimationFrame(function () {
+      scrollDrawRaf = 0;
+      drawLines();
+    });
+  }
+
   function render() {
     var root = rootTask();
-    var baseTitle = root ? root.monogram + " " + root.title : "Roadmap";
+    var baseTitle = isWorkboard()
+      ? (DATA.projectName || "Workboard Roadmap")
+      : (root ? root.monogram + " " + root.title : "Roadmap");
     document.getElementById("rm-title").textContent = baseTitle;
     var titleLink = document.getElementById("rm-title-link");
-    if (root && titleLink) {
+    if (isWorkboard() && titleLink) {
+      titleLink.href = DATA.projectUri || "#";
+      titleLink.target = "_blank";
+      titleLink.rel = "noopener";
+    } else if (root && titleLink) {
       titleLink.href = root.uri;
       titleLink.target = "_blank";
       titleLink.rel = "noopener";
@@ -1539,6 +1883,33 @@
     var oldBadge = h1 ? h1.querySelector(".rm-static-badge") : null;
     if (oldBadge && oldBadge.parentNode) {
       oldBadge.parentNode.removeChild(oldBadge);
+    }
+    var oldBack = h1 ? h1.querySelector(".rm-back-wb") : null;
+    if (oldBack && oldBack.parentNode) {
+      oldBack.parentNode.removeChild(oldBack);
+    }
+    if (isWorkboard() && h1) {
+      var backEl;
+      if (window.__rmExtensionBridge && window.__rmExtensionBridge.closeOverlay) {
+        backEl = document.createElement("button");
+        backEl.type = "button";
+        backEl.className = "rm-back-wb";
+        backEl.textContent = "\u2190 Workboard";
+        backEl.title = "Return to native Phabricator workboard";
+        backEl.addEventListener("click", function () {
+          window.__rmExtensionBridge.closeOverlay();
+        });
+      } else if (DATA.projectUri) {
+        backEl = document.createElement("a");
+        backEl.className = "rm-back-wb";
+        backEl.href = DATA.projectUri;
+        backEl.target = "_top";
+        backEl.textContent = "\u2190 Workboard";
+        backEl.title = "Back to Phabricator workboard";
+      }
+      if (backEl) {
+        h1.appendChild(backEl);
+      }
     }
     if (isStaticSnapshot()) {
       var stamp = formatGeneratedAt(DATA.generatedAt);
@@ -1555,22 +1926,108 @@
     }
     var kick = document.querySelector(".rm-kicker");
     if (kick) {
-      var current = currentReleases();
-      kick.textContent = current.length
-        ? "Current " + current.join(", ")
-        : "No release tag on this roadmap";
+      if (isWorkboard()) {
+        kick.innerHTML = "";
+        var curLbl = document.createElement("span");
+        curLbl.textContent = "Workboard Roadmap \u00b7 Current ";
+        kick.appendChild(curLbl);
+        var relRows = DATA.releases || [];
+        if (relRows.length) {
+          var curSel = document.createElement("select");
+          curSel.id = "rm-current-rel";
+          curSel.className = "rm-kicker-select";
+          curSel.title = "Select the active current release band";
+          var curActive = currentReleases()[0] || "";
+          for (var ri = 0; ri < relRows.length; ri++) {
+            var ro = document.createElement("option");
+            ro.value = relRows[ri].name;
+            ro.textContent = relRows[ri].name;
+            if (relRows[ri].name === curActive) {
+              ro.selected = true;
+            }
+            curSel.appendChild(ro);
+          }
+          curSel.addEventListener("change", function () {
+            setWorkboardCurrentRelease(curSel.value);
+          });
+          kick.appendChild(curSel);
+        } else {
+          var noRelSpan = document.createElement("span");
+          noRelSpan.textContent = "none";
+          kick.appendChild(noRelSpan);
+        }
+        var patSpan = document.createElement("button");
+        patSpan.type = "button";
+        patSpan.id = "rm-pattern-btn";
+        patSpan.className = "rm-kicker-pill";
+        patSpan.textContent = "Pattern: " + (DATA.pattern || "none");
+        patSpan.title = "Release tag pattern for this workboard";
+        //<edit>
+        if (canEdit()) {
+          patSpan.title = "Click to change release tag pattern";
+          patSpan.addEventListener("click", function () {
+            openPatternModal();
+          });
+        }
+        //</edit>
+        kick.appendChild(patSpan);
+      } else {
+        var current = currentReleases();
+        kick.textContent = current.length
+          ? "Current " + current.join(", ")
+          : "No release tag on this roadmap";
+      }
     }
+    //<edit>
+    var closedBtn = document.getElementById("rm-closed-btn");
+    if (closedBtn && isWorkboard()) {
+      var avail = Number(DATA.closedAvailableCount || 0);
+      var loadedRels = (DATA.closedLoaded && DATA.closedLoaded.releases) ? DATA.closedLoaded.releases : [];
+      var loadedCols = (DATA.closedLoaded && DATA.closedLoaded.columns) ? DATA.closedLoaded.columns : [];
+      var loadedAny = loadedRels.length > 0 || loadedCols.length > 0;
+      if (avail > 0 || loadedAny) {
+        closedBtn.hidden = false;
+        closedBtn.className = "rm-text" + (loadedAny ? " on" : "");
+        closedBtn.textContent = loadedAny
+          ? ("Closed (" + (loadedRels.length + loadedCols.length) + " scope" + ((loadedRels.length + loadedCols.length) === 1 ? "" : "s") + ")")
+          : ("+ Closed (" + avail + ")");
+      } else {
+        closedBtn.hidden = true;
+      }
+    }
+    //</edit>
     computeBoardHealthAndFilters();
     renderWorkloadDrawer();
+    var savedColScrolls = {};
+    var prevCols = board.querySelectorAll(".rm-col");
+    var pi;
+    for (pi = 0; pi < prevCols.length; pi++) {
+      var prevNest = prevCols[pi].querySelector(".rm-col-nest");
+      if (prevNest && prevNest.scrollTop > 0) {
+        savedColScrolls[prevCols[pi].getAttribute("data-release") || ""] = prevNest.scrollTop;
+      }
+    }
     board.innerHTML = "";
     var names = releaseNames();
     var unplanned = tasksIn(null);
-    if (unplanned.length || dragging) {
+    if (unplanned.length || dragging || isWorkboard()) {
       board.appendChild(columnEl(null, "No release", unplanned));
     }
     var i;
     for (i = 0; i < names.length; i++) {
       board.appendChild(columnEl(names[i], names[i], tasksIn(names[i])));
+    }
+    if (isWorkboard()) {
+      var newCols = board.querySelectorAll(".rm-col");
+      for (pi = 0; pi < newCols.length; pi++) {
+        var rKey = newCols[pi].getAttribute("data-release") || "";
+        if (savedColScrolls[rKey]) {
+          var nextNest = newCols[pi].querySelector(".rm-col-nest");
+          if (nextNest) {
+            nextNest.scrollTop = savedColScrolls[rKey];
+          }
+        }
+      }
     }
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "rm-wires");
@@ -1730,6 +2187,37 @@
     }
     //</edit>
     head.appendChild(meta);
+    if (isWorkboard() && !release) {
+      var sortRow = document.createElement("div");
+      sortRow.className = "rm-sort-row";
+      var sortLbl = document.createElement("span");
+      sortLbl.textContent = "Sort:";
+      var sortSel = document.createElement("select");
+      sortSel.className = "rm-sort-select";
+      sortSel.id = "rm-unplanned-sort";
+      var sortOpts = [
+        ["priority", "Priority"],
+        ["column", "Workboard column"],
+        ["unassigned", "Unassigned first"],
+        ["newest", "Newest"]
+      ];
+      for (var si = 0; si < sortOpts.length; si++) {
+        var so = document.createElement("option");
+        so.value = sortOpts[si][0];
+        so.textContent = sortOpts[si][1];
+        if (sortOpts[si][0] === unplannedSort) {
+          so.selected = true;
+        }
+        sortSel.appendChild(so);
+      }
+      sortSel.addEventListener("change", function () {
+        unplannedSort = sortSel.value || "priority";
+        render();
+      });
+      sortRow.appendChild(sortLbl);
+      sortRow.appendChild(sortSel);
+      head.appendChild(sortRow);
+    }
     if (capacity) {
       var meter = document.createElement("div");
       meter.className = "rm-meter";
@@ -1744,6 +2232,9 @@
     var nest = document.createElement("div");
     nest.className = "rm-nest rm-col-nest" + (foldedColumn ? " is-closed" : "");
     nest.setAttribute("data-fold", "col:" + (release || ""));
+    if (isWorkboard()) {
+      nest.addEventListener("scroll", scheduleDrawLines);
+    }
     var cards = document.createElement("div");
     cards.className = "rm-cards rm-nest-inner";
     var idSet = {};
@@ -1759,18 +2250,54 @@
         continue;
       }
       if (!parentIn(tasks[i], idSet)) {
+        if (isWorkboard() && activeFilterMatches && !activeFilterMatches[tasks[i].id] && !filterOpenAncestors[tasks[i].id]) {
+          continue;
+        }
         tops.push(tasks[i]);
       }
     }
-    tops.sort(byPriority);
+    if (isWorkboard() && !release) {
+      tops.sort(byUnplannedSort);
+    } else {
+      tops.sort(byPriority);
+    }
     if (!tops.length) {
       var empty = document.createElement("div");
       empty.className = "rm-empty";
-      empty.textContent = "Empty";
+      empty.textContent = (isWorkboard() && activeFilterMatches) ? "No matching tasks" : "Empty";
       cards.appendChild(empty);
     }
-    for (i = 0; i < tops.length; i++) {
+    var colKey = release || "";
+    var renderCap = (isWorkboard() && !activeFilterMatches)
+      ? (columnRenderLimit[colKey] || 50)
+      : tops.length;
+    var showCount = Math.min(tops.length, renderCap);
+    for (i = 0; i < showCount; i++) {
       renderBranch(cards, tops[i], tasks, idSet, true);
+    }
+    if (tops.length > showCount) {
+      var rem = tops.length - showCount;
+      var moreWrap = document.createElement("div");
+      moreWrap.className = "rm-show-more-row";
+      var moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "rm-show-more";
+      moreBtn.textContent = "Show " + Math.min(50, rem) + " more (" + rem + " left)";
+      moreBtn.addEventListener("click", function () {
+        columnRenderLimit[colKey] = showCount + 50;
+        render();
+      });
+      var allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "rm-show-more";
+      allBtn.textContent = "All (" + tops.length + ")";
+      allBtn.addEventListener("click", function () {
+        columnRenderLimit[colKey] = tops.length;
+        render();
+      });
+      moreWrap.appendChild(moreBtn);
+      moreWrap.appendChild(allBtn);
+      cards.appendChild(moreWrap);
     }
     //<edit>
     if (canEdit()) {
@@ -1813,7 +2340,8 @@
     var kind = releaseKind(release);
     var wide = kind === "current" || release === nextReleaseName();
     var levels = columnLevels(tasks);
-    return (wide ? 400 : 280) + Math.max(0, levels - 1) * 28;
+    var base = (isWorkboard() && !release) ? 350 : (wide ? 400 : 280);
+    return base + Math.max(0, levels - 1) * 28;
   }
 
   function applyColumnWidth(col, release, tasks, folded) {
@@ -1850,6 +2378,41 @@
     return (b.priorityValue || 0) - (a.priorityValue || 0) || a.id - b.id;
   }
 
+  function columnOrderIndex(phid) {
+    if (!phid || !DATA.columns) {
+      return 9999;
+    }
+    for (var i = 0; i < DATA.columns.length; i++) {
+      if (DATA.columns[i].phid === phid) {
+        return i;
+      }
+    }
+    return 9999;
+  }
+
+  function byUnplannedSort(a, b) {
+    if (unplannedSort === "column") {
+      var ca = columnOrderIndex(a.columnPHID);
+      var cb = columnOrderIndex(b.columnPHID);
+      if (ca !== cb) {
+        return ca - cb;
+      }
+      return byPriority(a, b);
+    }
+    if (unplannedSort === "unassigned") {
+      var ua = a.owner ? 1 : 0;
+      var ub = b.owner ? 1 : 0;
+      if (ua !== ub) {
+        return ua - ub;
+      }
+      return byPriority(a, b);
+    }
+    if (unplannedSort === "newest") {
+      return (b.id || 0) - (a.id || 0);
+    }
+    return byPriority(a, b);
+  }
+
   function renderBranch(cards, task, tasks, idSet, atColumnTop) {
     var branch = document.createElement("div");
     branch.className = "rm-branch";
@@ -1863,6 +2426,9 @@
         continue;
       }
       if (parentIn(child, idSet) === task.id) {
+        if (isWorkboard() && activeFilterMatches && !activeFilterMatches[child.id] && !filterOpenAncestors[child.id]) {
+          continue;
+        }
         kids.push(child);
       }
     }
@@ -1933,6 +2499,29 @@
       ownerEl.className = "rm-owner" + (task.owner ? "" : " is-none");
       ownerEl.textContent = task.owner ? task.owner : "(none)";
       ownerEl.title = task.owner ? ("Assigned to " + task.owner) : "Unassigned";
+      //<edit>
+      if (canEdit()) {
+        ownerEl.className += " is-editable";
+        ownerEl.title = (task.owner ? ("Assigned to " + task.owner) : "Unassigned") + " (click to assign)";
+        ownerEl.addEventListener("mousedown", function (event) {
+          event.stopPropagation();
+        });
+        ownerEl.addEventListener("click", function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          openAssignPop(task, ownerEl);
+        });
+        avatar.style.cursor = "pointer";
+        avatar.addEventListener("mousedown", function (event) {
+          event.stopPropagation();
+        });
+        avatar.addEventListener("click", function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          openAssignPop(task, ownerEl);
+        });
+      }
+      //</edit>
       meta.appendChild(ownerEl);
     }
     var spacer = document.createElement("span");
@@ -1966,6 +2555,27 @@
       badge.className = "rm-badge";
       badge.textContent = "Roadmap";
       idrow.appendChild(badge);
+    }
+    if (isWorkboard() && task.columnName && !task.locked) {
+      var colBadge = document.createElement("span");
+      colBadge.className = "rm-col-badge rm-ctone-" + columnTone(task.columnName, task.columnPHID);
+      colBadge.textContent = task.columnName;
+      colBadge.title = "Workboard column: " + task.columnName;
+      //<edit>
+      if (canEdit()) {
+        colBadge.className += " is-editable";
+        colBadge.title = "Column: " + task.columnName + " (click to move column)";
+        colBadge.addEventListener("mousedown", function (event) {
+          event.stopPropagation();
+        });
+        colBadge.addEventListener("click", function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          openColumnPop(task, colBadge);
+        });
+      }
+      //</edit>
+      idrow.appendChild(colBadge);
     }
     if (backDeps.length) {
       var bBadge = document.createElement("span");
@@ -2043,7 +2653,49 @@
     if (crumb) {
       card.appendChild(crumbEl(crumb));
     }
+    if (isWorkboard() && task.externalParents && task.externalParents.length && !task.locked) {
+      var extRow = document.createElement("div");
+      extRow.className = "rm-ext-links";
+      var extLbl = document.createElement("span");
+      extLbl.textContent = "Parent outside board: ";
+      extRow.appendChild(extLbl);
+      for (var ei = 0; ei < task.externalParents.length; ei++) {
+        if (ei) {
+          extRow.appendChild(document.createTextNode(", "));
+        }
+        var extA = document.createElement("a");
+        extA.href = task.externalParents[ei].uri;
+        extA.target = "_blank";
+        extA.rel = "noopener";
+        extA.textContent = "\u2197 " + task.externalParents[ei].monogram;
+        extA.title = task.externalParents[ei].monogram + " " + (task.externalParents[ei].title || "");
+        extA.addEventListener("click", function (event) {
+          event.stopPropagation();
+        });
+        extRow.appendChild(extA);
+      }
+      card.appendChild(extRow);
+    }
     card.appendChild(titleRow);
+    if (isWorkboard() && task.tags && task.tags.length && !task.locked) {
+      var tagRow = document.createElement("div");
+      tagRow.className = "rm-tag-row";
+      var maxTags = Math.min(2, task.tags.length);
+      for (var tgi = 0; tgi < maxTags; tgi++) {
+        var tp = document.createElement("span");
+        tp.className = "rm-tag-pill";
+        tp.textContent = task.tags[tgi];
+        tagRow.appendChild(tp);
+      }
+      if (task.tags.length > maxTags) {
+        var tMore = document.createElement("span");
+        tMore.className = "rm-tag-pill is-more";
+        tMore.textContent = "+" + (task.tags.length - maxTags);
+        tMore.title = task.tags.join(", ");
+        tagRow.appendChild(tMore);
+      }
+      card.appendChild(tagRow);
+    }
     if (!task.locked && task.subtaskIds && task.subtaskIds.length) {
       var subStats = subtreeStats(task);
       if (subStats.total > 0) {
@@ -2145,7 +2797,7 @@
       if (event.button !== 0 || !event.shiftKey) {
         return;
       }
-      if (closestEl(event.target, "a, button, .rm-days.is-editable")) {
+      if (closestEl(event.target, "a, button, .rm-days.is-editable, .rm-owner.is-editable, .rm-col-badge.is-editable")) {
         return;
       }
       // Blink suppresses native HTML5 dragstart when Shift is already held on mousedown;
@@ -2360,6 +3012,17 @@
       }
       node = node.parentNode;
     }
+    if (isWorkboard()) {
+      var colNest = closestEl(el, ".rm-col-nest");
+      if (colNest) {
+        var nr = colNest.getBoundingClientRect();
+        var er = el.getBoundingClientRect();
+        var mid = (er.top + er.bottom) / 2;
+        if (mid < nr.top || mid > nr.bottom) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -2404,14 +3067,31 @@
     menu.style.left = x + "px";
     menu.style.top = y + "px";
     if (task && !task.locked) {
+      addItem(iconUser(), "Assign to\u2026", function () {
+        var card = cardNode(task.id);
+        openAssignPop(task, card || menu);
+      });
       addItem(iconRelease(), "Set release", function () {
         openReleasePicker(task);
       });
+      if (isWorkboard() && DATA.columns && DATA.columns.length) {
+        addItem(iconColumn(), "Set column", function () {
+          openColumnPicker(task);
+        });
+      }
+      addItem(iconParent(), "Set parent\u2026", function () {
+        openSetParentModal(task);
+      });
+      if (!task.hasRoadmap) {
+        addItem(iconRoadmap(), "Mark as Roadmap", function () {
+          markTaskRoadmap(task);
+        });
+      }
       addItem(iconEdit(), "Edit task", function () {
         editTask(task);
       });
       addItem(iconDays(), "Set " + daysLabel(), function () {
-        if (DATA.mode !== "phabricator") {
+        if (DATA.mode !== "phabricator" || isWorkboard()) {
           openTaskDaysModal(task);
           return;
         }
@@ -2428,7 +3108,7 @@
     } else {
       if (release) {
         addItem(iconDays(), "Set " + daysLabel(), function () {
-          if (DATA.mode !== "phabricator") {
+          if (DATA.mode !== "phabricator" || isWorkboard()) {
             openCapacityModal(release);
             return;
           }
@@ -2552,6 +3232,713 @@
   function iconOpen() {
     return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8a1.5 1.5 0 0 0 1.5-1.5V10"/><path d="M9 2h5v5"/><path d="M14 2L7 9"/></svg>';
   }
+  function iconUser() {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.7"/><path d="M3 13.5c.8-2.4 2.6-3.7 5-3.7s4.2 1.3 5 3.7"/></svg>';
+  }
+  function iconColumn() {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="3.2" height="11" rx="0.8"/><rect x="6.4" y="2.5" width="3.2" height="8" rx="0.8"/><rect x="10.8" y="2.5" width="3.2" height="11" rx="0.8"/></svg>';
+  }
+  function iconParent() {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2" width="5" height="3.5" rx="0.8"/><rect x="8.5" y="10.5" width="5" height="3.5" rx="0.8"/><path d="M5 5.5V12h3.5"/></svg>';
+  }
+  function iconRoadmap() {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 13L5.5 3h5l3 10"/><path d="M8 5v2M8 9v2.5"/></svg>';
+  }
+
+  function closeQuickPop() {
+    if (quickPop && quickPop.parentNode) {
+      quickPop.parentNode.removeChild(quickPop);
+    }
+    quickPop = null;
+  }
+
+  function positionQuickPop(pop, anchor) {
+    var r = (anchor && anchor.getBoundingClientRect) ? anchor.getBoundingClientRect() : { left: 100, top: 100, bottom: 120, right: 200 };
+    var pw = pop.offsetWidth || 240;
+    var ph = pop.offsetHeight || 220;
+    var left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left));
+    var top = r.bottom + 6;
+    if (top + ph + 8 > window.innerHeight) {
+      top = Math.max(8, r.top - ph - 6);
+    }
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+
+  function knownUsersList() {
+    if (DATA.users && DATA.users.length) {
+      return DATA.users.slice();
+    }
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < (DATA.tasks || []).length; i++) {
+      var t = DATA.tasks[i];
+      if (t.owner && t.ownerPHID && !seen[t.ownerPHID]) {
+        seen[t.ownerPHID] = true;
+        out.push({ phid: t.ownerPHID, username: t.owner, realName: "" });
+      }
+    }
+    out.sort(function (a, b) { return a.username < b.username ? -1 : 1; });
+    return out;
+  }
+
+  function openAssignPop(task, anchor) {
+    closeQuickPop();
+    closeFibPop();
+    var pop = document.createElement("div");
+    pop.className = "rm-quick-pop";
+    var hdr = document.createElement("div");
+    hdr.className = "rm-quick-head";
+    hdr.textContent = "Assign " + task.monogram;
+    pop.appendChild(hdr);
+    var search = document.createElement("input");
+    search.type = "search";
+    search.className = "rm-quick-search";
+    search.placeholder = "Filter users\u2026";
+    pop.appendChild(search);
+    var list = document.createElement("div");
+    list.className = "rm-quick-list";
+    pop.appendChild(list);
+
+    var users = knownUsersList();
+    function renderUserRows() {
+      list.innerHTML = "";
+      var q = (search.value || "").trim().toLowerCase();
+      var unBtn = document.createElement("button");
+      unBtn.type = "button";
+      unBtn.className = "rm-quick-item" + (!task.owner ? " is-current" : "");
+      unBtn.textContent = "(Unassigned)";
+      unBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        closeQuickPop();
+        assignTask(task, null);
+      });
+      if (!q || "unassigned".indexOf(q) !== -1) {
+        list.appendChild(unBtn);
+      }
+      var shown = 0;
+      for (var i = 0; i < users.length; i++) {
+        var u = users[i];
+        var hay = (u.username + " " + (u.realName || "")).toLowerCase();
+        if (q && hay.indexOf(q) === -1) {
+          continue;
+        }
+        shown++;
+        (function (user) {
+          var b = document.createElement("button");
+          b.type = "button";
+          var isCur = task.owner === user.username;
+          b.className = "rm-quick-item" + (isCur ? " is-current" : "");
+          b.textContent = "@" + user.username + (user.realName ? (" \u00b7 " + user.realName) : "");
+          b.addEventListener("click", function (event) {
+            event.stopPropagation();
+            closeQuickPop();
+            assignTask(task, user);
+          });
+          list.appendChild(b);
+        })(u);
+      }
+      if (!shown && q) {
+        var empty = document.createElement("div");
+        empty.className = "rm-quick-empty";
+        empty.textContent = "No matching users";
+        list.appendChild(empty);
+      }
+    }
+    search.addEventListener("input", renderUserRows);
+    renderUserRows();
+    (app || document.body).appendChild(pop);
+    positionQuickPop(pop, anchor);
+    quickPop = pop;
+    search.focus();
+
+    if (!users.length && window.__rmExtensionBridge && window.__rmExtensionBridge.listUsers) {
+      window.__rmExtensionBridge.listUsers().then(function (fetched) {
+        users = fetched || [];
+        DATA.users = users;
+        if (quickPop === pop) {
+          renderUserRows();
+        }
+      }).catch(function () {});
+    }
+  }
+
+  function assignTask(task, user) {
+    if (!task) {
+      return;
+    }
+    var nextOwner = user ? user.username : null;
+    var nextPhid = user ? user.phid : null;
+    if (task.owner === nextOwner) {
+      return;
+    }
+    var prevOwner = task.owner;
+    var prevPhid = task.ownerPHID || null;
+    task.owner = nextOwner;
+    task.ownerPHID = nextPhid;
+    pendingFlash = task.id;
+    render();
+    window.setTimeout(function () { flashCard(task.id); }, 60);
+    write({ action: "assign", taskId: task.id, ownerPHID: nextPhid }, function () {
+      pendingFlash = 0;
+      task.owner = prevOwner;
+      task.ownerPHID = prevPhid;
+      render();
+    });
+  }
+
+  function openColumnPop(task, anchor) {
+    closeQuickPop();
+    closeFibPop();
+    var cols = DATA.columns || [];
+    if (!cols.length) {
+      return;
+    }
+    var pop = document.createElement("div");
+    pop.className = "rm-quick-pop";
+    var hdr = document.createElement("div");
+    hdr.className = "rm-quick-head";
+    hdr.textContent = "Move column \u00b7 " + task.monogram;
+    pop.appendChild(hdr);
+    var list = document.createElement("div");
+    list.className = "rm-quick-list";
+    for (var i = 0; i < cols.length; i++) {
+      (function (colDef) {
+        var b = document.createElement("button");
+        b.type = "button";
+        var isCur = task.columnPHID === colDef.phid;
+        var tone = columnTone(colDef.name, colDef.phid);
+        b.className = "rm-quick-item" + (isCur ? " is-current" : "");
+        var dot = document.createElement("span");
+        dot.className = "rm-col-dot rm-ctone-" + tone;
+        b.appendChild(dot);
+        b.appendChild(document.createTextNode(colDef.name + (isCur ? "  \u00b7 current" : "")));
+        b.disabled = isCur;
+        b.addEventListener("click", function (event) {
+          event.stopPropagation();
+          closeQuickPop();
+          setTaskColumn(task, colDef);
+        });
+        list.appendChild(b);
+      })(cols[i]);
+    }
+    pop.appendChild(list);
+    (app || document.body).appendChild(pop);
+    positionQuickPop(pop, anchor);
+    quickPop = pop;
+  }
+
+  function openColumnPicker(task) {
+    var cols = DATA.columns || [];
+    menu.innerHTML = "";
+    menu.hidden = false;
+    var label = document.createElement("div");
+    label.className = "rm-menu-label";
+    label.textContent = "Column for " + task.monogram;
+    menu.appendChild(label);
+    for (var i = 0; i < cols.length; i++) {
+      (function (colDef) {
+        var b = document.createElement("button");
+        b.type = "button";
+        var isCur = task.columnPHID === colDef.phid;
+        b.textContent = colDef.name + (isCur ? "  \u00b7 current" : "");
+        if (isCur) {
+          b.disabled = true;
+        }
+        b.addEventListener("click", function (event) {
+          event.stopPropagation();
+          menu.hidden = true;
+          setTaskColumn(task, colDef);
+        });
+        menu.appendChild(b);
+      })(cols[i]);
+    }
+  }
+
+  function setTaskColumn(task, colDef) {
+    if (!task || !colDef || task.columnPHID === colDef.phid) {
+      return;
+    }
+    var prevPhid = task.columnPHID || null;
+    var prevName = task.columnName || null;
+    task.columnPHID = colDef.phid;
+    task.columnName = colDef.name;
+    pendingFlash = task.id;
+    render();
+    window.setTimeout(function () { flashCard(task.id); }, 60);
+    write({ action: "setColumn", taskId: task.id, columnPHID: colDef.phid }, function () {
+      pendingFlash = 0;
+      task.columnPHID = prevPhid;
+      task.columnName = prevName;
+      render();
+    });
+  }
+
+  function openSetParentModal(task) {
+    closeModals();
+    var body = document.createElement("div");
+    var search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = "Search roadmap or task by ID or title\u2026";
+    body.appendChild(modalField("Find parent task", search));
+
+    var list = document.createElement("div");
+    list.className = "rm-parent-picker-list";
+    body.appendChild(list);
+
+    var currentParent = (task.parentIds && task.parentIds.length) ? task.parentIds[0] : (isWorkboard() ? 0 : DATA.rootId);
+    var selectedParentId = currentParent;
+
+    var candidates = [];
+    for (var i = 0; i < DATA.tasks.length; i++) {
+      var cand = DATA.tasks[i];
+      if (!cand || cand.isRoot || cand.locked || cand.id === task.id) {
+        continue;
+      }
+      if (underTask(cand.id, task.id)) {
+        continue;
+      }
+      candidates.push(cand);
+    }
+    candidates.sort(function (a, b) {
+      var ar = a.hasRoadmap ? 0 : 1;
+      var br = b.hasRoadmap ? 0 : 1;
+      if (ar !== br) { return ar - br; }
+      return (b.priorityValue || 0) - (a.priorityValue || 0) || a.id - b.id;
+    });
+
+    var parentLimit = 50;
+    function renderCandidates() {
+      list.innerHTML = "";
+      var q = (search.value || "").trim().toLowerCase();
+      var detachId = isWorkboard() ? 0 : DATA.rootId;
+      var detachBtn = document.createElement("button");
+      detachBtn.type = "button";
+      detachBtn.className = "rm-parent-opt" + (selectedParentId === detachId ? " is-selected" : "");
+      detachBtn.textContent = isWorkboard() ? "Top level (no parent on board)" : "Top level (direct subtask of roadmap root)";
+      detachBtn.addEventListener("click", function () {
+        selectedParentId = detachId;
+        renderCandidates();
+      });
+      if (!q || "top level detach none".indexOf(q) !== -1) {
+        list.appendChild(detachBtn);
+      }
+      var matched = [];
+      for (var j = 0; j < candidates.length; j++) {
+        var c = candidates[j];
+        var hay = (c.monogram + " " + c.title + " " + (c.releases || []).join(" ")).toLowerCase();
+        if (q && hay.indexOf(q) === -1) {
+          continue;
+        }
+        matched.push(c);
+      }
+      var cap = q ? matched.length : Math.min(matched.length, parentLimit);
+      for (var k = 0; k < cap; k++) {
+        (function (candTask) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "rm-parent-opt" + (selectedParentId === candTask.id ? " is-selected" : "");
+          b.textContent = (candTask.hasRoadmap ? "[Roadmap] " : "")
+            + candTask.monogram + " " + candTask.title
+            + (primaryRelease(candTask) ? (" (" + primaryRelease(candTask) + ")") : "");
+          b.addEventListener("click", function () {
+            selectedParentId = candTask.id;
+            renderCandidates();
+          });
+          list.appendChild(b);
+        })(matched[k]);
+      }
+      if (matched.length > cap) {
+        var moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "rm-parent-opt rm-parent-more";
+        moreBtn.textContent = "Showing " + cap + " of " + matched.length + " \u2014 type to filter, or click to show all";
+        moreBtn.addEventListener("click", function () {
+          parentLimit = matched.length;
+          renderCandidates();
+        });
+        list.appendChild(moreBtn);
+      }
+    }
+    search.addEventListener("input", renderCandidates);
+    renderCandidates();
+
+    openModal("Set Parent for " + task.monogram, body, "Save Parent", function () {
+      placeTask(task.id, primaryRelease(task) || "", selectedParentId, false);
+      return null;
+    });
+  }
+
+  function markTaskRoadmap(task) {
+    if (!task || task.hasRoadmap || task.locked) {
+      return;
+    }
+    task.hasRoadmap = true;
+    pendingFlash = task.id;
+    render();
+    window.setTimeout(function () { flashCard(task.id); }, 60);
+    write({ action: "markRoadmap", taskId: task.id, pattern: DATA.pattern || "" }, function () {
+      pendingFlash = 0;
+      task.hasRoadmap = false;
+      render();
+    });
+  }
+
+  function openPatternModal() {
+    var body = document.createElement("div");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.value = DATA.pattern || "";
+    input.placeholder = "e.g. REL (2.#) or 2.# or /^v2\\.\\d+$/";
+    body.appendChild(modalField("Release tag pattern", input));
+    openModal("Workboard Release Pattern", body, "Apply Pattern", function () {
+      var pat = input.value.trim();
+      var loadedRels = (DATA.closedLoaded && DATA.closedLoaded.releases) ? DATA.closedLoaded.releases : [];
+      var loadedCols = (DATA.closedLoaded && DATA.closedLoaded.columns) ? DATA.closedLoaded.columns : [];
+      ping("Reloading with pattern " + (pat || "auto") + "\u2026");
+      write({
+        action: "reload",
+        pattern: pat,
+        closedReleases: loadedRels,
+        closedColumns: loadedCols
+      }, function () {});
+      return null;
+    });
+  }
+
+  function openClosedLoaderPop(anchor) {
+    closeQuickPop();
+    closeFibPop();
+    var pop = document.createElement("div");
+    pop.className = "rm-quick-pop rm-closed-pop";
+    var hdr = document.createElement("div");
+    hdr.className = "rm-quick-head";
+    hdr.textContent = "Load Closed Tasks (" + (DATA.closedAvailableCount || 0) + " on board)";
+    pop.appendChild(hdr);
+    var hint = document.createElement("div");
+    hint.className = "rm-quick-hint";
+    hint.textContent = "Select release(s) or column(s) to load closed tasks without slowing down the board:";
+    pop.appendChild(hint);
+
+    var loadedRels = {};
+    var loadedCols = {};
+    var i;
+    if (DATA.closedLoaded) {
+      for (i = 0; i < (DATA.closedLoaded.releases || []).length; i++) {
+        loadedRels[DATA.closedLoaded.releases[i]] = true;
+      }
+      for (i = 0; i < (DATA.closedLoaded.columns || []).length; i++) {
+        loadedCols[DATA.closedLoaded.columns[i]] = true;
+      }
+    }
+
+    var relChecks = [];
+    var colChecks = [];
+
+    if (DATA.releases && DATA.releases.length) {
+      var rl = document.createElement("div");
+      rl.className = "rm-quick-sub";
+      rl.textContent = "By Release";
+      pop.appendChild(rl);
+      var rWrap = document.createElement("div");
+      rWrap.className = "rm-check-grid";
+      for (i = 0; i < DATA.releases.length; i++) {
+        var rName = DATA.releases[i].name;
+        var lab = document.createElement("label");
+        lab.className = "rm-check-item";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = rName;
+        cb.checked = !!loadedRels[rName];
+        relChecks.push(cb);
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(rName));
+        rWrap.appendChild(lab);
+      }
+      pop.appendChild(rWrap);
+    }
+
+    if (DATA.columns && DATA.columns.length) {
+      var cl = document.createElement("div");
+      cl.className = "rm-quick-sub";
+      cl.textContent = "By Column";
+      pop.appendChild(cl);
+      var cWrap = document.createElement("div");
+      cWrap.className = "rm-check-grid";
+      for (i = 0; i < DATA.columns.length; i++) {
+        var cDef = DATA.columns[i];
+        var clab = document.createElement("label");
+        clab.className = "rm-check-item";
+        var ccb = document.createElement("input");
+        ccb.type = "checkbox";
+        ccb.value = cDef.phid;
+        ccb.checked = !!loadedCols[cDef.phid];
+        colChecks.push(ccb);
+        clab.appendChild(ccb);
+        clab.appendChild(document.createTextNode(cDef.name));
+        cWrap.appendChild(clab);
+      }
+      pop.appendChild(cWrap);
+    }
+
+    var foot = document.createElement("div");
+    foot.className = "rm-quick-foot";
+    var clrBtn = document.createElement("button");
+    clrBtn.type = "button";
+    clrBtn.textContent = "Hide closed";
+    clrBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      closeQuickPop();
+      ping("Hiding closed tasks\u2026");
+      write({ action: "reload", pattern: DATA.pattern || "", closedReleases: [], closedColumns: [] }, function () {});
+    });
+    var applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "rm-btn-primary";
+    applyBtn.textContent = "Load selected";
+    applyBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      var rOut = [];
+      var cOut = [];
+      for (var k = 0; k < relChecks.length; k++) {
+        if (relChecks[k].checked) { rOut.push(relChecks[k].value); }
+      }
+      for (var m = 0; m < colChecks.length; m++) {
+        if (colChecks[m].checked) { cOut.push(colChecks[m].value); }
+      }
+      closeQuickPop();
+      ping(rOut.length || cOut.length ? "Loading closed tasks\u2026" : "Hiding closed tasks\u2026");
+      write({ action: "reload", pattern: DATA.pattern || "", closedReleases: rOut, closedColumns: cOut }, function () {});
+    });
+    foot.appendChild(clrBtn);
+    foot.appendChild(applyBtn);
+    pop.appendChild(foot);
+
+    (app || document.body).appendChild(pop);
+    positionQuickPop(pop, anchor);
+    quickPop = pop;
+  }
+
+  function openWorkboardCreateModal(parentTask, release, asRoadmap) {
+    closeModals();
+    var backdrop = document.createElement("div");
+    backdrop.className = "rm-modal-backdrop";
+    var form = document.createElement("form");
+    form.className = "rm-modal rm-phab-dialog";
+
+    var head = document.createElement("div");
+    head.className = "rm-phab-dialog-head";
+    head.textContent = asRoadmap
+      ? "Create Roadmap on " + (DATA.projectName || "Workboard")
+      : (parentTask ? ("Create Subtask of " + parentTask.monogram) : ("Create Task on " + (DATA.projectName || "Workboard")));
+    form.appendChild(head);
+
+    var body = document.createElement("div");
+    body.className = "rm-phab-dialog-body";
+    var errEl = document.createElement("div");
+    errEl.className = "rm-modal-error";
+    errEl.hidden = true;
+    body.appendChild(errEl);
+
+    function wbRow(labelText, control) {
+      var row = document.createElement("div");
+      row.className = "rm-modal-field rm-phab-row";
+      var lab = document.createElement("label");
+      lab.textContent = labelText;
+      var wrap = document.createElement("div");
+      wrap.appendChild(control);
+      row.appendChild(lab);
+      row.appendChild(wrap);
+      body.appendChild(row);
+    }
+
+    if (parentTask) {
+      var pPill = document.createElement("span");
+      pPill.className = "rm-phab-pill";
+      pPill.textContent = parentTask.monogram + " " + parentTask.title;
+      wbRow("Parent Task", pPill);
+    }
+
+    var titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.name = "title";
+    titleInput.placeholder = asRoadmap ? "Roadmap epic title" : "Task title";
+    titleInput.required = true;
+    wbRow("Title", titleInput);
+
+    var relSelect = document.createElement("select");
+    var optNoRel = document.createElement("option");
+    optNoRel.value = "";
+    optNoRel.textContent = "No release";
+    relSelect.appendChild(optNoRel);
+    var rels = releaseChoices();
+    for (var ri = 0; ri < rels.length; ri++) {
+      var ro = document.createElement("option");
+      ro.value = rels[ri];
+      ro.textContent = rels[ri];
+      if (release && rels[ri] === release) { ro.selected = true; }
+      relSelect.appendChild(ro);
+    }
+    wbRow("Release", relSelect);
+
+    var colSelect = document.createElement("select");
+    var cols = DATA.columns || [];
+    for (var ci = 0; ci < cols.length; ci++) {
+      var co = document.createElement("option");
+      co.value = cols[ci].phid;
+      co.textContent = cols[ci].name;
+      if (parentTask && parentTask.columnPHID === cols[ci].phid) { co.selected = true; }
+      colSelect.appendChild(co);
+    }
+    if (cols.length) {
+      wbRow("Column", colSelect);
+    }
+
+    var ownerSelect = document.createElement("select");
+    var optUn = document.createElement("option");
+    optUn.value = "";
+    optUn.textContent = "(Unassigned)";
+    ownerSelect.appendChild(optUn);
+    var users = knownUsersList();
+    for (var ui = 0; ui < users.length; ui++) {
+      var uo = document.createElement("option");
+      uo.value = users[ui].phid;
+      uo.textContent = users[ui].realName ? (users[ui].username + " (" + users[ui].realName + ")") : users[ui].username;
+      ownerSelect.appendChild(uo);
+    }
+    wbRow("Assigned To", ownerSelect);
+
+    var prioSelect = document.createElement("select");
+    var prios = [
+      { value: "unbreak", label: "Unbreak Now!" },
+      { value: "triage", label: "Needs Triage" },
+      { value: "high", label: "High" },
+      { value: "normal", label: "Normal" },
+      { value: "low", label: "Low" },
+      { value: "wish", label: "Wishlist" }
+    ];
+    for (var pi = 0; pi < prios.length; pi++) {
+      var po = document.createElement("option");
+      po.value = prios[pi].value;
+      po.textContent = prios[pi].label;
+      if (prios[pi].value === (asRoadmap ? "high" : "normal")) { po.selected = true; }
+      prioSelect.appendChild(po);
+    }
+    wbRow("Priority", prioSelect);
+
+    var daysSelect = document.createElement("select");
+    var optNd = document.createElement("option");
+    optNd.value = "";
+    optNd.textContent = "None";
+    daysSelect.appendChild(optNd);
+    var fibs = [1, 2, 3, 5, 8, 13, 21, 34, 55];
+    for (var fi = 0; fi < fibs.length; fi++) {
+      var fo = document.createElement("option");
+      fo.value = String(fibs[fi]);
+      fo.textContent = fibs[fi] + " days";
+      daysSelect.appendChild(fo);
+    }
+    wbRow(daysLabel(), daysSelect);
+
+    var rmCheckWrap = document.createElement("label");
+    rmCheckWrap.className = "rm-check-inline";
+    var rmCheck = document.createElement("input");
+    rmCheck.type = "checkbox";
+    rmCheck.checked = !!asRoadmap;
+    rmCheckWrap.appendChild(rmCheck);
+    rmCheckWrap.appendChild(document.createTextNode(" Mark as Roadmap (adds RoadmapPhabricatorRender trigger)"));
+    wbRow("Roadmap", rmCheckWrap);
+
+    var descInput = document.createElement("textarea");
+    descInput.rows = 3;
+    descInput.placeholder = "Optional description";
+    wbRow("Description", descInput);
+
+    form.appendChild(body);
+    var actions = document.createElement("div");
+    actions.className = "rm-modal-actions rm-phab-dialog-foot";
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", closeModals);
+    var submitBtn = document.createElement("button");
+    submitBtn.type = "submit";
+    submitBtn.className = "rm-btn-primary";
+    submitBtn.textContent = asRoadmap ? "Create Roadmap" : "Create Task";
+    actions.appendChild(cancelBtn);
+    actions.appendChild(submitBtn);
+    form.appendChild(actions);
+
+    backdrop.appendChild(form);
+    backdrop.addEventListener("click", function (event) {
+      if (event.target === backdrop) { closeModals(); }
+    });
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var titleVal = titleInput.value.trim();
+      if (!titleVal) {
+        errEl.textContent = "Title is required.";
+        errEl.hidden = false;
+        titleInput.focus();
+        return;
+      }
+      errEl.hidden = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Creating\u2026";
+      var payload = {
+        action: "create",
+        parentId: parentTask ? parentTask.id : 0,
+        title: titleVal,
+        description: descInput.value,
+        priority: prioSelect.value,
+        ownerPHID: ownerSelect.value || null,
+        release: relSelect.value || "",
+        columnPHID: cols.length ? (colSelect.value || null) : null,
+        days: daysSelect.value ? Number(daysSelect.value) : null,
+        asRoadmap: rmCheck.checked,
+        pattern: DATA.pattern || ""
+      };
+      var handleDone = function (resp) {
+        closeModals();
+        if (resp && resp.graph) {
+          if (resp.createdId) { pendingFlash = resp.createdId; }
+          adopt(resp.graph);
+          if (resp.createdId) {
+            var created = taskById(resp.createdId);
+            if (created && revealTaskPath(created)) {
+              persistFolds();
+              render();
+              window.setTimeout(function () { flashCard(resp.createdId); }, 60);
+            }
+          }
+        }
+        ping(resp && resp.createdId ? "Created T" + resp.createdId : "Created");
+      };
+      var handleFail = function (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = asRoadmap ? "Create Roadmap" : "Create Task";
+        errEl.textContent = (err && err.message) ? err.message : "Could not create task.";
+        errEl.hidden = false;
+      };
+      if (DATA.mode === "extension" && window.__rmExtensionBridge) {
+        window.__rmExtensionBridge.mutate(payload).then(handleDone).catch(handleFail);
+      } else if (DATA.mode === "phabricator") {
+        fetch(DATA.api, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Phabricator-Csrf": DATA.csrf },
+          body: JSON.stringify(payload)
+        }).then(function (r) { return r.json(); }).then(function (b) {
+          if (!b || b.error) { throw new Error((b && b.error) || "Create failed"); }
+          handleDone(b);
+        }).catch(handleFail);
+      }
+    });
+
+    (app || document.body).appendChild(backdrop);
+    titleInput.focus();
+  }
 
   function releaseChoices() {
     var names = [];
@@ -2635,6 +4022,10 @@
   }
 
   function openAddTask(task, release) {
+    if (isWorkboard() && (DATA.mode === "phabricator" || (DATA.mode === "extension" && window.__rmExtensionBridge))) {
+      openWorkboardCreateModal(task, release, false);
+      return;
+    }
     var parentId = task ? task.id : DATA.rootId;
     var relPhid = release ? releasePhid(release) : null;
     var qs = "parent=" + encodeURIComponent(parentId) + "&status=open";
@@ -3254,8 +4645,20 @@
     if (task.hasRoadmap) {
       panel.appendChild(row("Nested roadmap", "This task has its own RoadmapPhabricatorRender. Its subtasks are on this board."));
     }
+    if (task.columnName) {
+      panel.appendChild(row("Workboard column", task.columnName));
+    }
+    if (task.tags && task.tags.length) {
+      panel.appendChild(row("Tags", task.tags.join(", ")));
+    }
     panel.appendChild(row("Release", (task.releases || []).join(", ") || "No release"));
     panel.appendChild(linkRow("Blocked by", blocked));
+    if (task.externalParents && task.externalParents.length) {
+      panel.appendChild(linkRow("External parents", task.externalParents));
+    }
+    if (task.externalSubtasks && task.externalSubtasks.length) {
+      panel.appendChild(linkRow("External subtasks", task.externalSubtasks));
+    }
     var close = document.createElement("button");
     close.type = "button";
     close.textContent = "Close";
@@ -3426,12 +4829,23 @@
     if (!task) {
       return;
     }
-    revealTaskPath(task);
-    persistFolds();
-    render();
-    window.setTimeout(function () {
+    var changed = revealTaskPath(task);
+    var alreadyRendered = !!cardNode(id);
+    if (isWorkboard() && !alreadyRendered) {
+      // If card was beyond the 50-card progressive cap in its column, expand that column's cap
+      var relKey = primaryRelease(task) || "";
+      columnRenderLimit[relKey] = 9999;
+      changed = true;
+    }
+    if (changed || !alreadyRendered) {
+      persistFolds();
+      render();
+      window.setTimeout(function () {
+        flashCard(id);
+      }, 60);
+    } else {
       flashCard(id);
-    }, 60);
+    }
   }
 
   function scrollToFirstFilterMatch() {
@@ -3457,6 +4871,36 @@
 
   function revealCard(card) {
     var scroller = document.querySelector(".rm-scroll");
+    if (isWorkboard()) {
+      var colNest = closestEl(card, ".rm-col-nest");
+      if (colNest) {
+        var nr = colNest.getBoundingClientRect();
+        var cr = card.getBoundingClientRect();
+        if (cr.top < nr.top + 8 || cr.bottom > nr.bottom - 8) {
+          colNest.scrollTo({
+            top: Math.max(0, colNest.scrollTop + (cr.top - nr.top) - 48),
+            behavior: "smooth"
+          });
+        }
+      }
+      if (scroller) {
+        var sb = scroller.getBoundingClientRect();
+        var cb = card.getBoundingClientRect();
+        var padX = 12;
+        var dLeft = 0;
+        if (cb.right > sb.right - padX) {
+          dLeft = cb.right - (sb.right - padX);
+        }
+        if (cb.left - dLeft < sb.left + padX) {
+          dLeft = cb.left - (sb.left + padX);
+        }
+        if (dLeft !== 0) {
+          var nextL = Math.max(0, Math.min(Math.max(0, scroller.scrollWidth - scroller.clientWidth), scroller.scrollLeft + dLeft));
+          scroller.scrollTo({left: nextL, behavior: "smooth"});
+        }
+      }
+      return;
+    }
     if (!scroller) {
       card.scrollIntoView({behavior: "smooth", block: "center", inline: "center"});
       return;
@@ -3780,7 +5224,9 @@
     var previousParents = (task.parentIds || []).slice();
     var nextRelease = release ? [release] : [];
     var sameRelease = previousReleases.join(",") === nextRelease.join(",");
-    var sameParent = previousParents.length === 1 && previousParents[0] === parentId;
+    var nextParents = parentId ? [parentId] : [];
+    var sameParent = previousParents.length === nextParents.length
+      && (!nextParents.length || previousParents[0] === nextParents[0]);
     var subSnaps = [];
     if (withSubtasks && !sameRelease) {
       var subs = sameReleaseOpenDescendants(id);
@@ -3802,7 +5248,7 @@
       return;
     }
     task.releases = nextRelease;
-    task.parentIds = [parentId];
+    task.parentIds = nextParents;
     for (var sm = 0; sm < subSnaps.length; sm++) {
       subSnaps[sm].task.releases = nextRelease.slice();
     }
@@ -3848,14 +5294,19 @@
     var previousStatus = task.status;
     var previousName = task.statusName;
     var previousClosed = task.closed;
+    var previousAvail = DATA.closedAvailableCount;
     task.status = "resolved";
     task.statusName = "Resolved";
     task.closed = true;
+    if (isWorkboard() && typeof DATA.closedAvailableCount === "number") {
+      DATA.closedAvailableCount = DATA.closedAvailableCount + 1;
+    }
     render();
     write({action: "close", taskId: task.id}, function () {
       task.status = previousStatus;
       task.statusName = previousName;
       task.closed = previousClosed;
+      DATA.closedAvailableCount = previousAvail;
       render();
     });
   }
@@ -3863,6 +5314,19 @@
   function write(payload, onFail) {
     if (!canEdit()) {
       return;
+    }
+    var mySeq = ++writeSeq;
+    var bodyPayload = payload ? Object.assign({}, payload) : {};
+    if (isWorkboard() && bodyPayload.action !== "reload") {
+      if (bodyPayload.pattern === undefined && DATA.pattern) {
+        bodyPayload.pattern = DATA.pattern;
+      }
+      if (!Array.isArray(bodyPayload.closedReleases) && DATA.closedLoaded && DATA.closedLoaded.releases) {
+        bodyPayload.closedReleases = DATA.closedLoaded.releases;
+      }
+      if (!Array.isArray(bodyPayload.closedColumns) && DATA.closedLoaded && DATA.closedLoaded.columns) {
+        bodyPayload.closedColumns = DATA.closedLoaded.columns;
+      }
     }
     if (DATA.mode === "phabricator") {
       fetch(DATA.api, {
@@ -3872,17 +5336,19 @@
           "Content-Type": "application/json",
           "X-Phabricator-Csrf": DATA.csrf
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(bodyPayload)
       }).then(function (response) {
         return response.json();
       }).then(function (body) {
         if (!body || body.error) {
           throw new Error(body && body.error ? body.error : "Save failed");
         }
-        if (body.graph) {
+        if (body.graph && mySeq === writeSeq) {
           adopt(body.graph);
         }
-        ping("Saved");
+        if (mySeq === writeSeq) {
+          ping(bodyPayload.action === "reload" ? "Updated" : "Saved");
+        }
       }).catch(function (error) {
         if (onFail) {
           onFail();
@@ -3892,11 +5358,13 @@
       return;
     }
     if (DATA.mode === "extension" && window.__rmExtensionBridge) {
-      window.__rmExtensionBridge.mutate(payload).then(function (body) {
-        if (body && body.graph) {
+      window.__rmExtensionBridge.mutate(bodyPayload).then(function (body) {
+        if (body && body.graph && mySeq === writeSeq) {
           adopt(body.graph);
         }
-        ping("Saved");
+        if (mySeq === writeSeq) {
+          ping(bodyPayload.action === "reload" ? "Updated" : "Saved");
+        }
       }).catch(function (error) {
         if (onFail) {
           onFail();
@@ -3905,10 +5373,10 @@
       });
       return;
     }
-    conduitWrite(payload).then(function () {
+    conduitWrite(bodyPayload).then(function () {
       ping("Saved");
     }).catch(function () {
-      conduitForm(payload);
+      conduitForm(bodyPayload);
       ping("Sent to Phabricator");
     });
   }
@@ -3919,6 +5387,33 @@
     DATA.rootId = graph.rootId;
     if (graph.daysLabel) {
       DATA.daysLabel = graph.daysLabel;
+    }
+    if (graph.users) {
+      DATA.users = graph.users;
+    }
+    if (graph.columns) {
+      DATA.columns = graph.columns;
+    }
+    if (graph.tags) {
+      DATA.tags = graph.tags;
+    }
+    if (graph.pattern !== undefined) {
+      DATA.pattern = graph.pattern;
+    }
+    if (graph.currentRelease !== undefined) {
+      DATA.currentRelease = graph.currentRelease;
+    }
+    if (graph.closedAvailableCount !== undefined) {
+      DATA.closedAvailableCount = graph.closedAvailableCount;
+    }
+    if (graph.closedLoaded !== undefined) {
+      DATA.closedLoaded = graph.closedLoaded;
+    }
+    if (graph.truncated !== undefined) {
+      DATA.truncated = graph.truncated;
+    }
+    if (isWorkboard()) {
+      initWorkboardCurrentRelease();
     }
     rebuildIndex();
     var flashId = pendingFlash;
@@ -3983,6 +5478,20 @@
     } else if (payload.action === "create") {
       transactions = createTransactions(payload);
       objectId = null;
+    } else if (payload.action === "assign") {
+      task = taskById(payload.taskId);
+      if (!task) {
+        return null;
+      }
+      transactions = [{type: "owner", value: payload.ownerPHID || null}];
+      objectId = task.phid;
+    } else if (payload.action === "setColumn") {
+      task = taskById(payload.taskId);
+      if (!task || !payload.columnPHID) {
+        return null;
+      }
+      transactions = [{type: "column", value: [payload.columnPHID]}];
+      objectId = task.phid;
     } else if (payload.action === "close") {
       task = taskById(payload.taskId);
       if (!task) {
@@ -5059,7 +6568,7 @@
       if (node === placeholder) {
         continue;
       }
-      if (node.className && node.className.indexOf("rm-col-add") !== -1) {
+      if (node.className && (node.className.indexOf("rm-col-add") !== -1 || node.className.indexOf("rm-show-more-row") !== -1)) {
         if (placeholder.parentNode !== container || placeholder.nextSibling !== node) {
           container.insertBefore(placeholder, node);
         }

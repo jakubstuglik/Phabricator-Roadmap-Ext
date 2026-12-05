@@ -378,6 +378,157 @@ async function run() {
     assert.deepStrictEqual(tasksByPhid["PHID-TASK-23"].projectPHIDs, ["PHID-PROJ-2130"]);
   });
 
+  await test("parenthesized release patterns, autoDetectReleasePattern, and appendTriggerLine", function () {
+    assert.strictEqual(cg.isReleaseName("REL (2.120)", "REL (2.#)"), true);
+    assert.strictEqual(cg.isReleaseName("REL (2.abc)", "REL (2.#)"), false);
+    assert.strictEqual(
+      cg.autoDetectReleasePattern(["Bug", "Feature", "REL (2.100)", "REL (2.110)", "REL (2.120)"]),
+      "REL (2.#)"
+    );
+    assert.strictEqual(
+      cg.appendTriggerLine("Initial spec.", "REL (2.#)"),
+      'Initial spec.\n\nRoadmapPhabricatorRender releases:"REL (2.#)"'
+    );
+    assert.strictEqual(
+      cg.appendTriggerLine("RoadmapPhabricatorRender releases:2.#", "REL (2.#)"),
+      "RoadmapPhabricatorRender releases:2.#"
+    );
+  });
+
+  await test("loadWorkboardGraph & applyWorkboardMutation (assign, setColumn, markRoadmap, detach parent)", async function () {
+    var edits = [];
+    var taskMap = {
+      "PHID-TASK-101": {
+        id: 101,
+        phid: "PHID-TASK-101",
+        fields: {
+          name: "Workboard Item A",
+          status: { value: "open", name: "Open" },
+          priority: { value: 90, name: "Needs Triage" },
+          ownerPHID: null,
+          points: null,
+          dateModified: 1700000000,
+          description: { raw: "Spec A" },
+          "custom.roadmap.fibonacci": 3
+        },
+        attachments: {
+          projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-REL1", "PHID-PROJ-TAG1"] },
+          columns: { boards: { "PHID-PROJ-WB": { columns: [{ id: 1, phid: "PHID-PCOL-1", name: "Incoming" }] } } }
+        }
+      },
+      "PHID-TASK-102": {
+        id: 102,
+        phid: "PHID-TASK-102",
+        fields: {
+          name: "Workboard Child B",
+          status: { value: "open", name: "Open" },
+          priority: { value: 50, name: "Normal" },
+          ownerPHID: "PHID-USER-1",
+          points: null,
+          dateModified: 1700000000,
+          description: { raw: "" },
+          "custom.roadmap.fibonacci": 2
+        },
+        attachments: {
+          projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-REL2"] },
+          columns: { boards: { "PHID-PROJ-WB": { columns: [{ id: 2, phid: "PHID-PCOL-2", name: "Sprint" }] } } }
+        }
+      }
+    };
+    var mockCall = async function (method, params) {
+      if (method === "project.search" && params.constraints && params.constraints.ids) {
+        return { data: [{ id: 10, phid: "PHID-PROJ-WB", fields: { name: "Core Workflow" } }], cursor: { after: null } };
+      }
+      if (method === "project.column.search") {
+        return {
+          data: [
+            { id: 2, phid: "PHID-PCOL-2", fields: { name: "Sprint", isHidden: false } },
+            { id: 1, phid: "PHID-PCOL-1", fields: { name: "Incoming", isHidden: false } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "maniphest.search") {
+        if (params.constraints && params.constraints.statuses) {
+          return { data: [{ id: 199, phid: "PHID-TASK-199", fields: { name: "Done task", status: { value: "resolved", name: "Resolved" } }, attachments: {} }], cursor: { after: null } };
+        }
+        return { data: [taskMap["PHID-TASK-101"], taskMap["PHID-TASK-102"]], cursor: { after: null } };
+      }
+      if (method === "edge.search") {
+        if (params.types.indexOf("task.parent") !== -1) {
+          return {
+            data: [
+              { edgeType: "task.parent", sourcePHID: "PHID-TASK-102", destinationPHID: "PHID-TASK-101" },
+              { edgeType: "task.parent", sourcePHID: "PHID-TASK-102", destinationPHID: "PHID-TASK-EXT" }
+            ]
+          };
+        }
+        return { data: [] };
+      }
+      if (method === "phid.query") {
+        return { "PHID-TASK-EXT": { phid: "PHID-TASK-EXT", name: "T35", fullName: "T35: External Epic", uri: "https://phab.example/T35" } };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-WB": { phid: "PHID-PROJ-WB", name: "Core Workflow" },
+            "PHID-PROJ-REL1": { phid: "PHID-PROJ-REL1", name: "REL (2.110)" },
+            "PHID-PROJ-REL2": { phid: "PHID-PROJ-REL2", name: "REL (2.120)" },
+            "PHID-PROJ-TAG1": { phid: "PHID-PROJ-TAG1", name: "Bug" }
+          }
+        };
+      }
+      if (method === "project.search") {
+        return {
+          data: [
+            { phid: "PHID-PROJ-REL1", fields: { name: "REL (2.110)", "custom.roadmap.capacity": 13 } },
+            { phid: "PHID-PROJ-REL2", fields: { name: "REL (2.120)", "custom.roadmap.capacity": 21 } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "user.search") {
+        return {
+          data: [{ phid: "PHID-USER-1", fields: { username: "alice", realName: "Alice", roles: [] } }],
+          cursor: { after: null }
+        };
+      }
+      if (method === "maniphest.query") {
+        return { "PHID-TASK-101": { id: "101", phid: "PHID-TASK-101", description: "Spec A" } };
+      }
+      if (method === "maniphest.edit") {
+        edits.push(params);
+        return { object: { id: 101, phid: params.objectIdentifier || "PHID-TASK-NEW" } };
+      }
+      return {};
+    };
+
+    var wg = await cg.loadWorkboardGraph(mockCall, 10, { baseUrl: "https://phab.example", patterns: ["Sprint-*"] });
+    assert.strictEqual(wg.boardType, "workboard");
+    assert.strictEqual(wg.projectName, "Core Workflow");
+    assert.strictEqual(wg.pattern, "REL (2.#)");
+    assert.strictEqual(wg.currentRelease, "REL (2.120)");
+    assert.strictEqual(wg.closedAvailableCount, 1);
+    assert.strictEqual(wg.columns.length, 2);
+    assert.strictEqual(wg.columns[0].name, "Incoming");
+    assert.deepStrictEqual(wg.tags, ["Bug"]);
+    var t102 = wg.tasks.find(function (t) { return t.id === 102; });
+    assert.deepStrictEqual(t102.parentIds, [101]);
+    assert.strictEqual(t102.externalParents.length, 1);
+    assert.strictEqual(t102.externalParents[0].monogram, "T35");
+
+    // Assign, setColumn, markRoadmap, and detach parentId=0 (preserving PHID-TASK-EXT!)
+    await cg.applyWorkboardMutation(mockCall, 10, { action: "assign", taskId: 101, ownerPHID: "PHID-USER-1" }, { baseUrl: "https://phab.example" });
+    await cg.applyWorkboardMutation(mockCall, 10, { action: "setColumn", taskId: 101, columnPHID: "PHID-PCOL-2" }, { baseUrl: "https://phab.example" });
+    await cg.applyWorkboardMutation(mockCall, 10, { action: "markRoadmap", taskId: 101, pattern: "REL (2.#)" }, { baseUrl: "https://phab.example" });
+    await cg.applyWorkboardMutation(mockCall, 10, { action: "place", taskId: 102, parentId: 0, release: "REL (2.120)" }, { baseUrl: "https://phab.example" });
+
+    assert.deepStrictEqual(edits[0].transactions, [{ type: "owner", value: "PHID-USER-1" }]);
+    assert.deepStrictEqual(edits[1].transactions, [{ type: "column", value: ["PHID-PCOL-2"] }]);
+    assert.ok(edits[2].transactions[0].value.indexOf('RoadmapPhabricatorRender releases:"REL (2.#)"') !== -1);
+    assert.deepStrictEqual(edits[3].transactions, [{ type: "parents.set", value: ["PHID-TASK-EXT"] }]);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }

@@ -4,8 +4,8 @@ Ideas, enhancements, and follow-up improvements tracked for future releases (bot
 
 ## Planned Features
 
-- [ ] **Broaden roadmap root sources (Project Backlog / Workboard columns):**
-  Support rendering a roadmap not only from a single Maniphest task's subtask tree, but also for all tasks inside a Phabricator project backlog or a specific workboard column (e.g. a column's tasks + their subtasks organized across release bands).
+- [x] **Broaden roadmap root sources (Project Backlog / Workboard columns):**
+  Support rendering a roadmap not only from a single Maniphest task's subtask tree, but also for all tasks inside a Phabricator project workboard / backlog (`/roadmap/board/<id>/` in the PHP server extension and inline on `/project/board/<id>/` in the Chrome extension, with dynamic column filter pills, scoped closed-task loading, inline assignment/column changes, `Set parent…`, `Mark as Roadmap`, and `+ New Roadmap`).
 - [ ] **Critical Path / Longest Chain Highlighter:**
   One-click toggle that computes the longest open dependency chain (by sum of Fibonacci days) across releases and illuminates the exact chain driving the final ship date.
 - [x] **Backward cross-release dependency emphasis & drag guardrails:**

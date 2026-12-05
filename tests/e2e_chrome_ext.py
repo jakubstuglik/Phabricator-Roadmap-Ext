@@ -293,6 +293,19 @@ def main():
                         "Set Fibonacci days updates task via Conduit and refreshes badge to 5d",
                     )
 
+                    # 6b. 2-click inline Assign on single-task Chrome extension roadmap via Conduit
+                    page.wait_for_timeout(500)
+                    frame.locator(f'.rm-card[data-id="{c1_id}"] .rm-owner.is-editable').click()
+                    frame.locator(".rm-quick-pop .rm-quick-item", has_text="@admin").first.click()
+                    frame.locator(f'.rm-card[data-id="{c1_id}"] .rm-owner', has_text="admin").wait_for(timeout=6000)
+                    page.wait_for_timeout(1200)
+                    got_owner = (frame.locator(f'.rm-card[data-id="{c1_id}"] .rm-owner').text_content() or "").strip()
+                    toast_txt = (frame.locator("#rm-toast").text_content() or "").strip()
+                    t_assert(
+                        got_owner == "admin",
+                        f"Chrome extension 2-click inline Assign updates task owner to @admin via Conduit (got {got_owner!r}, toast={toast_txt!r})",
+                    )
+
                     # 7. Add subtask via Phabricator-style Create Task modal -> creates real task in Phabricator
                     frame.locator(f'.rm-card[data-id="{c1_id}"]').click(button="right")
                     frame.locator('#rm-menu button', has_text="Add subtask").click()
@@ -379,6 +392,116 @@ def main():
                         page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').count() == 0,
                         "Toggling Render roadmap OFF unmounts iframe cleanly",
                     )
+
+                    # 11. Workboard Roadmap mode in Chrome extension on /project/board/<wb_id>/
+                    wb_file = ROOT / "out" / "workboard-id.txt"
+                    if wb_file.is_file():
+                        wb_id = int(wb_file.read_text(encoding="utf-8").strip())
+                        page.goto(f"{PHAB_URL}/project/board/{wb_id}/", wait_until="networkidle")
+                        page.wait_for_selector("#rm-chrome-workboard-btn", timeout=8000)
+                        t_assert(
+                            page.locator("#rm-chrome-workboard-btn").is_visible(),
+                            f"Chrome extension injects Roadmap View toggle button on /project/board/{wb_id}/",
+                        )
+                        page.click("#rm-chrome-workboard-btn")
+                        page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]', timeout=10000)
+                        wb_frame = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').first.content_frame
+                        wb_frame.locator("#rm-board .rm-col").first.wait_for(timeout=12000)
+                        page.wait_for_timeout(300)
+                        t_assert(
+                            "Core Workflow" in (wb_frame.locator("#rm-title").text_content() or "")
+                            and wb_frame.locator("#rm-colbar .rm-col-chip").count() >= 7
+                            and "REL (2.#)" in (wb_frame.locator("#rm-pattern-btn").text_content() or ""),
+                            "Chrome extension Workboard Roadmap renders Core Workflow via Conduit with auto-detected REL (2.#) and column strip",
+                        )
+
+                        # 11b. Chrome extension Workboard column filter + live Conduit Assign & Set Column (+ restore)
+                        wb_frame.locator("#rm-colbar .rm-col-chip", has_text="Incoming").first.click()
+                        page.wait_for_timeout(200)
+                        ce_inc_cards = wb_frame.locator("#rm-board .rm-card").count()
+                        t_assert(
+                            10 <= ce_inc_cards <= 30,
+                            f"Chrome extension Workboard Incoming column filter works (got {ce_inc_cards} cards)",
+                        )
+                        wb_frame.locator("#rm-filter-clear").click()
+                        page.wait_for_timeout(200)
+
+                        ce_card = wb_frame.locator('.rm-col[data-release="REL (2.120)"] .rm-card').first
+                        ce_id = ce_card.get_attribute("data-id")
+                        ce_orig_owner = (ce_card.locator(".rm-owner").text_content() or "").strip()
+                        ce_next_owner = "alice" if ce_orig_owner != "alice" else "bob"
+                        ce_card.locator(".rm-owner.is-editable").click()
+                        wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{ce_next_owner}").first.click()
+                        page.wait_for_timeout(1200)
+                        t_assert(
+                            (wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-owner').text_content() or "").strip() == ce_next_owner,
+                            f"Chrome extension Workboard 2-click inline Assign updates T{ce_id} to {ce_next_owner} via Conduit",
+                        )
+                        wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-owner.is-editable').click()
+                        if ce_orig_owner == "(none)":
+                            wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text="(Unassigned)").first.click()
+                        else:
+                            wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{ce_orig_owner}").first.click()
+                        page.wait_for_timeout(1000)
+
+                        ce_orig_col = (wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-col-badge').text_content() or "").strip()
+                        ce_next_col = "On Hold" if ce_orig_col != "On Hold" else "Doing"
+                        wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-col-badge.is-editable').click()
+                        wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text=ce_next_col).first.click()
+                        page.wait_for_timeout(1200)
+                        t_assert(
+                            (wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-col-badge').text_content() or "").strip() == ce_next_col,
+                            f"Chrome extension Workboard 2-click inline Set Column moves T{ce_id} to {ce_next_col} via Conduit",
+                        )
+                        wb_frame.locator(f'.rm-card[data-id="{ce_id}"] .rm-col-badge.is-editable').click()
+                        wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text=ce_orig_col).first.click()
+                        page.wait_for_timeout(1000)
+
+                        # Clicking <- Workboard inside the iframe closes the overlay cleanly
+                        wb_frame.locator(".rm-back-wb").click()
+                        page.wait_for_timeout(350)
+                        t_assert(
+                            page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 0,
+                            "Clicking <- Workboard inside Chrome extension overlay returns cleanly to native workboard",
+                        )
+
+                        # 12. Real popup toggle path: setBoardRender via background message (including stale-tab fallback)
+                        sws[0].evaluate(
+                            """async ({ origin, boardId }) => {
+                                const tabs = await chrome.tabs.query({ url: origin + '/project/board/' + boardId + '*' });
+                                const tabId = tabs[0] ? tabs[0].id : null;
+                                const store = await chrome.storage.local.get({ boardRender: {} });
+                                store.boardRender[origin + '#B' + boardId] = true;
+                                await chrome.storage.local.set({ boardRender: store.boardRender });
+                                if (tabId) {
+                                    await chrome.tabs.sendMessage(tabId, { type: 'renderSettingChanged', boardId, enabled: true });
+                                }
+                            }""",
+                            {"origin": PHAB_URL, "boardId": wb_id},
+                        )
+                        page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]', timeout=10000)
+                        t_assert(
+                            page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 1,
+                            "Popup toggle (setBoardRender) mounts Chrome extension workboard roadmap overlay on /project/board/",
+                        )
+                        sws[0].evaluate(
+                            """async ({ origin, boardId }) => {
+                                const tabs = await chrome.tabs.query({ url: origin + '/project/board/' + boardId + '*' });
+                                const tabId = tabs[0] ? tabs[0].id : null;
+                                const store = await chrome.storage.local.get({ boardRender: {} });
+                                store.boardRender[origin + '#B' + boardId] = false;
+                                await chrome.storage.local.set({ boardRender: store.boardRender });
+                                if (tabId) {
+                                    await chrome.tabs.sendMessage(tabId, { type: 'renderSettingChanged', boardId, enabled: false });
+                                }
+                            }""",
+                            {"origin": PHAB_URL, "boardId": wb_id},
+                        )
+                        page.wait_for_timeout(300)
+                        t_assert(
+                            page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 0,
+                            "Popup toggle OFF unmounts Chrome extension workboard roadmap overlay cleanly",
+                        )
                 finally:
                     ctx.close()
     finally:

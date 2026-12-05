@@ -828,6 +828,8 @@
     var releasesArr = Object.keys(releasesMap).map(function (k) { return releasesMap[k]; });
     releasesArr.sort(function (a, b) { return naturalCompare(a.name, b.name); });
 
+    var activeUsers = await listActiveUsers(call);
+
     return {
       mode: "extension",
       rootId: Number(rootId),
@@ -837,6 +839,7 @@
       pattern: effectivePattern,
       daysField: daysField,
       daysLabel: daysField || "Fibonacci days",
+      users: activeUsers,
       conduit: {
         endpoint: baseUrl,
         token: null, // Never expose API token into board DOM!
@@ -949,6 +952,30 @@
         objectIdentifier: ct.phid,
         transactions: [{ type: "status", value: "resolved" }]
       });
+    } else if (action === "assign") {
+      var at = taskById[payload.taskId];
+      if (!at) {
+        throw new Error("Task T" + payload.taskId + " not found on board.");
+      }
+      await call("maniphest.edit", {
+        objectIdentifier: at.phid,
+        transactions: [{ type: "owner", value: payload.ownerPHID || null }]
+      });
+    } else if (action === "markRoadmap") {
+      var mr = taskById[payload.taskId];
+      if (!mr) {
+        throw new Error("Task T" + payload.taskId + " not found on board.");
+      }
+      var curQ = await call("maniphest.query", { ids: [Number(payload.taskId)] });
+      var curObj = curQ && curQ[mr.phid] ? curQ[mr.phid] : null;
+      var curDesc = curObj ? String(curObj.description || "") : "";
+      if (!hasTrigger(curDesc)) {
+        var nextDesc = appendTriggerLine(curDesc, graph.pattern);
+        await call("maniphest.edit", {
+          objectIdentifier: mr.phid,
+          transactions: [{ type: "description", value: nextDesc }]
+        });
+      }
     } else if (action === "move") {
       var mt = taskById[payload.taskId];
       if (!mt) {
@@ -1124,6 +1151,720 @@
     }
   }
 
+  function appendTriggerLine(desc, pattern) {
+    if (hasTrigger(desc)) {
+      return String(desc || "");
+    }
+    var line = "RoadmapPhabricatorRender";
+    if (pattern && releasePatternOk(pattern) && String(pattern).trim() !== DEFAULT_PATTERN) {
+      var p = String(pattern).trim();
+      line += /\s/.test(p) ? (' releases:"' + p.replace(/"/g, "") + '"') : (" releases:" + p);
+    }
+    var trimmed = String(desc || "").trim();
+    return trimmed ? (String(desc).replace(/\s+$/, "") + "\n\n" + line) : line;
+  }
+
+  function autoDetectReleasePattern(projNamesMap, excludePhid) {
+    var counts = {};
+    Object.keys(projNamesMap || {}).forEach(function (phid) {
+      if (phid === excludePhid) {
+        return;
+      }
+      var name = String(projNamesMap[phid] || "");
+      var m = name.match(/^(.+?\(\d+\.)\d+(\))$/);
+      var cand = null;
+      if (m) {
+        cand = m[1] + "#" + m[2];
+      } else {
+        m = name.match(/^([A-Za-z][A-Za-z0-9 _-]*[- ])\d+$/);
+        if (m) {
+          cand = m[1] + "#";
+        } else {
+          m = name.match(/^(\d+\.)\d+$/);
+          if (m) {
+            cand = m[1] + "#";
+          }
+        }
+      }
+      if (cand && releasePatternOk(cand)) {
+        counts[cand] = (counts[cand] || 0) + 1;
+      }
+    });
+    var best = null;
+    var bestCount = 0;
+    Object.keys(counts).forEach(function (k) {
+      if (counts[k] > bestCount) {
+        bestCount = counts[k];
+        best = k;
+      }
+    });
+    return best;
+  }
+
+  async function searchManiphestPages(call, params, maxTasks) {
+    var out = [];
+    var after = null;
+    var truncated = false;
+    for (var page = 0; page < 10; page++) {
+      var req = Object.assign({}, params, { limit: Math.min(100, maxTasks - out.length + 1) });
+      if (after) {
+        req.after = after;
+      }
+      var res = await call("maniphest.search", req);
+      var rows = (res && Array.isArray(res.data)) ? res.data : [];
+      for (var i = 0; i < rows.length; i++) {
+        if (out.length >= maxTasks) {
+          truncated = true;
+          break;
+        }
+        out.push(rows[i]);
+      }
+      if (truncated || !res || !res.cursor || !res.cursor.after || !rows.length) {
+        break;
+      }
+      after = res.cursor.after;
+    }
+    return { rows: out, truncated: truncated };
+  }
+
+  async function loadWorkboardGraph(call, projectId, options) {
+    options = options || {};
+    var baseUrl = String(options.baseUrl || "").replace(/\/+$/, "");
+    var profilePatterns = parsePatternList(options.patterns);
+    var overridePattern = options.overridePattern || null;
+    var daysField = daysFieldOk(options.daysField) ? options.daysField : null;
+    var closedReleases = Array.isArray(options.closedReleases) ? options.closedReleases : [];
+    var closedColumns = Array.isArray(options.closedColumns) ? options.closedColumns : [];
+    var MAX_WB = 500;
+
+    // 1. Fetch project metadata
+    var projRes = await call("project.search", {
+      constraints: { ids: [Number(projectId)] },
+      limit: 1
+    });
+    var projRow = projRes && Array.isArray(projRes.data) && projRes.data[0];
+    if (!projRow) {
+      throw new Error("Workboard project #" + projectId + " not found or not accessible.");
+    }
+    var projectPhid = projRow.phid;
+    var projectName = (projRow.fields && projRow.fields.name) ? projRow.fields.name : ("Project #" + projectId);
+
+    // 2. Fetch workboard columns
+    var columns = [];
+    var colByPhid = {};
+    try {
+      var colRes = await call("project.column.search", {
+        constraints: { projects: [projectPhid] },
+        limit: 100
+      });
+      var rawCols = (colRes && Array.isArray(colRes.data)) ? colRes.data : [];
+      rawCols.sort(function (a, b) { return Number(a.id || 0) - Number(b.id || 0); });
+      for (var ci = 0; ci < rawCols.length; ci++) {
+        var c = rawCols[ci];
+        var cname = (c.fields && c.fields.name) ? c.fields.name : "Backlog";
+        var crec = {
+          phid: c.phid,
+          id: Number(c.id),
+          name: cname,
+          sequence: ci,
+          isDefault: false
+        };
+        columns.push(crec);
+        colByPhid[c.phid] = crec;
+      }
+    } catch (errCol) {
+      // Proceed even if column search is unavailable
+    }
+
+    // 3. Fetch open tasks on this workboard project (scale-safe cap)
+    var openPage = await searchManiphestPages(call, {
+      queryKey: "open",
+      constraints: { projects: [projectPhid] },
+      attachments: { columns: true, projects: true }
+    }, MAX_WB);
+    var rawByPhid = {};
+    var truncated = openPage.truncated;
+    for (var oi = 0; oi < openPage.rows.length; oi++) {
+      rawByPhid[openPage.rows[oi].phid] = openPage.rows[oi];
+    }
+
+    // Cheaply probe how many closed tasks exist on this project
+    var closedAvailableCount = 0;
+    try {
+      var closedProbe = await call("maniphest.search", {
+        constraints: { projects: [projectPhid], statuses: ["resolved", "wontfix", "invalid", "duplicate", "spite"] },
+        limit: 100
+      });
+      closedAvailableCount = (closedProbe && Array.isArray(closedProbe.data)) ? closedProbe.data.length : 0;
+      if (closedProbe && closedProbe.cursor && closedProbe.cursor.after) {
+        closedAvailableCount = 100;
+      }
+    } catch (errProbe) {
+      closedAvailableCount = 0;
+    }
+
+    // 4. Collect project names across open tasks to determine effective release pattern
+    var projPhidSet = {};
+    Object.keys(rawByPhid).forEach(function (phid) {
+      var ap = (rawByPhid[phid].attachments && rawByPhid[phid].attachments.projects && rawByPhid[phid].attachments.projects.projectPHIDs) || [];
+      for (var i = 0; i < ap.length; i++) {
+        projPhidSet[ap[i]] = true;
+      }
+    });
+    var projNames = {};
+    var projPhidsList = Object.keys(projPhidSet);
+    for (var pIdx = 0; pIdx < projPhidsList.length; pIdx += 100) {
+      var pChunk = projPhidsList.slice(pIdx, pIdx + 100);
+      var pq = await call("project.query", { phids: pChunk });
+      var pData = (pq && pq.data) ? pq.data : {};
+      Object.keys(pData).forEach(function (k) {
+        if (pData[k] && pData[k].name) {
+          projNames[k] = pData[k].name;
+        }
+      });
+    }
+
+    var effectivePattern = null;
+    if (overridePattern && releasePatternOk(overridePattern)) {
+      effectivePattern = String(overridePattern).trim();
+    } else {
+      // Try profile patterns first if any match
+      for (var pi = 0; pi < profilePatterns.length; pi++) {
+        var pCand = profilePatterns[pi];
+        var hit = Object.keys(projNames).some(function (k) {
+          return k !== projectPhid && isReleaseName(projNames[k], pCand);
+        });
+        if (hit) {
+          effectivePattern = pCand;
+          break;
+        }
+      }
+      if (!effectivePattern) {
+        effectivePattern = autoDetectReleasePattern(projNames, projectPhid) || profilePatterns[0] || DEFAULT_PATTERN;
+      }
+    }
+
+    // 5. Discover release projects & capacities via project.search
+    var releasesMap = {};
+    var capacityFieldKey = "custom.roadmap.capacity";
+    var afterProj = null;
+    for (var prPage = 0; prPage < 8; prPage++) {
+      var prReq = { limit: 100 };
+      if (afterProj) {
+        prReq.after = afterProj;
+      }
+      var prRes = await call("project.search", prReq);
+      var prRows = (prRes && Array.isArray(prRes.data)) ? prRes.data : [];
+      for (var j = 0; j < prRows.length; j++) {
+        var pr = prRows[j];
+        var fields = pr.fields || {};
+        var nm = fields.name || "";
+        if (!nm || !isReleaseName(nm, effectivePattern)) {
+          continue;
+        }
+        var cap = null;
+        Object.keys(fields).forEach(function (fk) {
+          if (fk.indexOf("custom.") !== 0) {
+            return;
+          }
+          var lfk = fk.toLowerCase();
+          if (lfk.indexOf("capacity") === -1 && lfk.indexOf("fibonacci") === -1) {
+            return;
+          }
+          capacityFieldKey = fk;
+          var n = Number(fields[fk]);
+          if (isFinite(n) && n > 0) {
+            cap = Math.floor(n);
+          }
+        });
+        releasesMap[nm] = { name: nm, phid: pr.phid, capacity: cap };
+      }
+      if (!prRes || !prRes.cursor || !prRes.cursor.after) {
+        break;
+      }
+      afterProj = prRes.cursor.after;
+    }
+
+    // 6. Optional scoped loading of closed tasks (only for requested releases / columns)
+    var loadedClosedReleases = [];
+    var loadedClosedColumns = [];
+    var rem = MAX_WB - Object.keys(rawByPhid).length;
+    if (rem > 0 && (closedReleases.length || closedColumns.length)) {
+      var closedConstraints = {
+        projects: [projectPhid],
+        statuses: ["resolved", "wontfix", "invalid", "duplicate", "spite"]
+      };
+      if (closedReleases.length) {
+        for (var cr = 0; cr < closedReleases.length; cr++) {
+          var rObj = releasesMap[closedReleases[cr]];
+          if (!rObj) { continue; }
+          loadedClosedReleases.push(closedReleases[cr]);
+          if (rem <= 0) { break; }
+          var cPage = await searchManiphestPages(call, {
+            constraints: {
+              projects: [projectPhid, rObj.phid],
+              statuses: closedConstraints.statuses
+            },
+            attachments: { columns: true, projects: true }
+          }, rem);
+          if (cPage.truncated) { truncated = true; }
+          for (var cpi = 0; cpi < cPage.rows.length; cpi++) {
+            rawByPhid[cPage.rows[cpi].phid] = cPage.rows[cpi];
+          }
+          rem = MAX_WB - Object.keys(rawByPhid).length;
+        }
+      }
+      if (rem > 0 && closedColumns.length) {
+        var colSet = {};
+        for (var cc = 0; cc < closedColumns.length; cc++) {
+          if (colByPhid[closedColumns[cc]]) {
+            colSet[closedColumns[cc]] = true;
+            loadedClosedColumns.push(closedColumns[cc]);
+          }
+        }
+        if (Object.keys(colSet).length) {
+          var ccPage = await searchManiphestPages(call, {
+            constraints: closedConstraints,
+            attachments: { columns: true, projects: true }
+          }, Math.min(200, rem));
+          for (var cci = 0; cci < ccPage.rows.length; cci++) {
+            var rowC = ccPage.rows[cci];
+            var bCols = (rowC.attachments && rowC.attachments.columns && rowC.attachments.columns.boards && rowC.attachments.columns.boards[projectPhid] && rowC.attachments.columns.boards[projectPhid].columns) || [];
+            if (bCols.length && colSet[bCols[0].phid]) {
+              rawByPhid[rowC.phid] = rowC;
+            }
+          }
+        }
+      }
+      // Resolve any new project names from closed tasks
+      var newProjPhids = [];
+      Object.keys(rawByPhid).forEach(function (phid) {
+        var ap2 = (rawByPhid[phid].attachments && rawByPhid[phid].attachments.projects && rawByPhid[phid].attachments.projects.projectPHIDs) || [];
+        for (var i = 0; i < ap2.length; i++) {
+          if (!projNames[ap2[i]] && newProjPhids.indexOf(ap2[i]) === -1) {
+            newProjPhids.push(ap2[i]);
+          }
+        }
+      });
+      for (var np = 0; np < newProjPhids.length; np += 100) {
+        var pq2 = await call("project.query", { phids: newProjPhids.slice(np, np + 100) });
+        var pd2 = (pq2 && pq2.data) ? pq2.data : {};
+        Object.keys(pd2).forEach(function (k) {
+          if (pd2[k] && pd2[k].name) { projNames[k] = pd2[k].name; }
+        });
+      }
+    }
+
+    // 7. Batch load owners + edges (parent/subtask) + external handles
+    var taskPhids = Object.keys(rawByPhid);
+    var ownerPhidSet = {};
+    taskPhids.forEach(function (phid) {
+      var o = rawByPhid[phid].fields && rawByPhid[phid].fields.ownerPHID;
+      if (o) { ownerPhidSet[o] = true; }
+    });
+    var usersMap = {};
+    var ownerList = Object.keys(ownerPhidSet);
+    for (var ui = 0; ui < ownerList.length; ui += 100) {
+      var uRes = await call("user.query", { phids: ownerList.slice(ui, ui + 100) });
+      if (Array.isArray(uRes)) {
+        for (var u = 0; u < uRes.length; u++) {
+          if (uRes[u] && uRes[u].phid) { usersMap[uRes[u].phid] = uRes[u].userName; }
+        }
+      }
+    }
+
+    var subMap = {};
+    var parMap = {};
+    var extPhidSet = {};
+    for (var ei = 0; ei < taskPhids.length; ei += 100) {
+      var eChunk = taskPhids.slice(ei, ei + 100);
+      try {
+        var eRes = await call("edge.search", {
+          sourcePHIDs: eChunk,
+          types: ["task.subtask", "task.parent"]
+        });
+        var edges = (eRes && Array.isArray(eRes.data)) ? eRes.data : [];
+        for (var k = 0; k < edges.length; k++) {
+          var ed = edges[k];
+          if (!ed || !ed.sourcePHID || !ed.destinationPHID) { continue; }
+          if (ed.edgeType === "task.subtask") {
+            if (!subMap[ed.sourcePHID]) { subMap[ed.sourcePHID] = []; }
+            subMap[ed.sourcePHID].push(ed.destinationPHID);
+          } else if (ed.edgeType === "task.parent") {
+            if (!parMap[ed.sourcePHID]) { parMap[ed.sourcePHID] = []; }
+            parMap[ed.sourcePHID].push(ed.destinationPHID);
+          }
+          if (!rawByPhid[ed.destinationPHID]) {
+            extPhidSet[ed.destinationPHID] = true;
+          }
+        }
+      } catch (errEdge) {
+        // Continue cleanly if edge.search fails
+      }
+    }
+
+    var extHandles = {};
+    var extList = Object.keys(extPhidSet);
+    for (var x = 0; x < extList.length; x += 100) {
+      try {
+        var xRes = await call("phid.query", { phids: extList.slice(x, x + 100) });
+        Object.keys(xRes || {}).forEach(function (xp) {
+          var h = xRes[xp];
+          var hm = h && h.name && String(h.name).match(/^T([1-9]\d*)$/);
+          if (hm) {
+            extHandles[xp] = {
+              id: Number(hm[1]),
+              monogram: "T" + hm[1],
+              title: h.fullName || h.name || ("T" + hm[1]),
+              uri: baseUrl + "/T" + hm[1]
+            };
+          }
+        });
+      } catch (errExt) {
+        // Ignore
+      }
+    }
+
+    // 8. Build task records
+    var records = [];
+    var daysConduitKey = "custom.roadmap.fibonacci";
+    var openRelSet = {};
+    var allTagSet = {};
+
+    taskPhids.forEach(function (phid) {
+      var row = rawByPhid[phid];
+      var f = row.fields || {};
+      var pPhids = (row.attachments && row.attachments.projects && row.attachments.projects.projectPHIDs) || [];
+      var rels = [];
+      var tags = [];
+      for (var i = 0; i < pPhids.length; i++) {
+        if (pPhids[i] === projectPhid) { continue; }
+        var pnm = projNames[pPhids[i]];
+        if (!pnm) { continue; }
+        if (isReleaseName(pnm, effectivePattern)) {
+          rels.push(pnm);
+          if (!releasesMap[pnm]) {
+            releasesMap[pnm] = { name: pnm, phid: pPhids[i], capacity: null };
+          }
+        } else {
+          tags.push(pnm);
+          allTagSet[pnm] = true;
+        }
+      }
+      rels.sort(naturalCompare);
+      tags.sort(naturalCompare);
+
+      var due = null;
+      var fib = null;
+      Object.keys(f).forEach(function (fk) {
+        if (fk.indexOf("custom.") !== 0) { return; }
+        var lfk = fk.toLowerCase();
+        if ((lfk.indexOf("deadline") !== -1 || lfk.indexOf("due") !== -1) && due === null) {
+          var dn = Number(f[fk]);
+          if (isFinite(dn) && dn > 0) { due = Math.floor(dn); }
+        }
+        var hitFib = daysField ? fieldMatchesKey(fk, daysField) : (lfk.indexOf("fibonacci") !== -1);
+        if (hitFib) {
+          daysConduitKey = fk;
+          var fn = Number(f[fk]);
+          if (isFinite(fn) && fn > 0) { fib = Math.floor(fn); }
+        }
+      });
+
+      var bCols = (row.attachments && row.attachments.columns && row.attachments.columns.boards && row.attachments.columns.boards[projectPhid] && row.attachments.columns.boards[projectPhid].columns) || [];
+      var colInfo = bCols.length ? bCols[0] : null;
+      var statusVal = (f.status && f.status.value) ? f.status.value : "open";
+      var statusName = (f.status && f.status.name) ? f.status.name : "Open";
+      var isClosedFlag = !!(f.dateClosed || statusVal === "resolved" || statusVal === "wontfix" || statusVal === "invalid" || statusVal === "duplicate" || statusVal === "spite");
+      if (!isClosedFlag && rels.length) {
+        openRelSet[rels[rels.length - 1]] = true;
+      }
+
+      var subIds = [];
+      var extSubs = [];
+      (subMap[phid] || []).forEach(function (sp) {
+        if (rawByPhid[sp]) { subIds.push(Number(rawByPhid[sp].id)); }
+        else if (extHandles[sp]) { extSubs.push(extHandles[sp]); }
+      });
+      var parIds = [];
+      var extPars = [];
+      (parMap[phid] || []).forEach(function (pp) {
+        if (rawByPhid[pp]) { parIds.push(Number(rawByPhid[pp].id)); }
+        else if (extHandles[pp]) { extPars.push(extHandles[pp]); }
+      });
+
+      var rawDesc = (f.description && typeof f.description.raw === "string") ? f.description.raw : "";
+      records.push({
+        id: Number(row.id),
+        phid: phid,
+        monogram: "T" + row.id,
+        title: String(f.name || ""),
+        locked: false,
+        status: statusVal,
+        statusName: statusName,
+        closed: isClosedFlag,
+        owner: (f.ownerPHID && usersMap[f.ownerPHID]) ? usersMap[f.ownerPHID] : null,
+        priority: (f.priority && f.priority.name) ? f.priority.name : "Normal",
+        priorityValue: (f.priority && typeof f.priority.value === "number") ? f.priority.value : 50,
+        points: f.points !== undefined ? f.points : null,
+        due: due ? formatUtcDate(due) : null,
+        dueEpoch: due,
+        dateModified: f.dateModified ? Number(f.dateModified) : null,
+        fibonacci: fib,
+        hasRoadmap: !!rawDesc && hasTrigger(rawDesc),
+        releases: rels,
+        tags: tags,
+        columnPHID: colInfo ? colInfo.phid : null,
+        columnName: colInfo ? colInfo.name : null,
+        subtaskIds: subIds,
+        parentIds: parIds,
+        externalParents: extPars,
+        externalSubtasks: extSubs,
+        uri: baseUrl + "/T" + row.id,
+        isRoot: false
+      });
+    });
+
+    var releasesArr = Object.keys(releasesMap).map(function (k) { return releasesMap[k]; });
+    releasesArr.sort(function (a, b) { return naturalCompare(a.name, b.name); });
+
+    var openRelsSorted = Object.keys(openRelSet).sort(naturalCompare);
+    var currentRelease = null;
+    if (openRelsSorted.length) {
+      var activeSet = {};
+      for (var ri2 = 0; ri2 < records.length; ri2++) {
+        var r2 = records[ri2];
+        if (r2.closed || !r2.releases.length) { continue; }
+        var cn2 = String(r2.columnName || "").toLowerCase();
+        if (cn2.indexOf("hold") === -1 && cn2.indexOf("backlog") === -1 && cn2.indexOf("incoming") === -1) {
+          activeSet[r2.releases[r2.releases.length - 1]] = true;
+        }
+      }
+      var activeArr = Object.keys(activeSet).sort(naturalCompare);
+      currentRelease = activeArr.length ? activeArr[0] : openRelsSorted[0];
+    } else if (releasesArr.length) {
+      currentRelease = releasesArr[0].name;
+    }
+
+    var activeUsers = await listActiveUsers(call);
+    var allTags = Object.keys(allTagSet).sort(naturalCompare);
+
+    return {
+      boardType: "workboard",
+      mode: "extension",
+      projectId: Number(projectId),
+      projectPHID: projectPhid,
+      projectName: projectName,
+      projectUri: baseUrl + "/project/board/" + projectId + "/",
+      rootId: 0,
+      api: null,
+      csrf: null,
+      truncated: truncated,
+      pattern: effectivePattern,
+      currentRelease: currentRelease,
+      columns: columns,
+      tags: allTags,
+      users: activeUsers,
+      daysField: daysField,
+      daysLabel: daysField || "Fibonacci days",
+      closedAvailableCount: closedAvailableCount,
+      closedLoaded: {
+        releases: loadedClosedReleases,
+        columns: loadedClosedColumns
+      },
+      conduit: {
+        endpoint: baseUrl,
+        token: null,
+        capacityField: capacityFieldKey,
+        daysField: daysConduitKey
+      },
+      releases: releasesArr,
+      tasks: records
+    };
+  }
+
+  async function applyWorkboardMutation(call, projectId, payload, options) {
+    options = Object.assign({}, options || {});
+    if (payload && payload.pattern) {
+      options.overridePattern = payload.pattern;
+    }
+    if (payload && Array.isArray(payload.closedReleases)) {
+      options.closedReleases = payload.closedReleases;
+    }
+    if (payload && Array.isArray(payload.closedColumns)) {
+      options.closedColumns = payload.closedColumns;
+    }
+
+    var action = payload && payload.action;
+    if (action === "reload") {
+      var reloaded = await loadWorkboardGraph(call, projectId, options);
+      return { graph: reloaded, createdId: null };
+    }
+
+    var graph = await loadWorkboardGraph(call, projectId, options);
+    var taskById = {};
+    var phidSet = {};
+    for (var i = 0; i < graph.tasks.length; i++) {
+      taskById[graph.tasks[i].id] = graph.tasks[i];
+      phidSet[graph.tasks[i].phid] = true;
+    }
+    var createdId = null;
+
+    if (action === "capacity") {
+      var targetRel = null;
+      for (var r = 0; r < graph.releases.length; r++) {
+        if (graph.releases[r].name === payload.release) { targetRel = graph.releases[r]; break; }
+      }
+      if (!targetRel) { throw new Error("Unknown release: " + payload.release); }
+      await call("project.edit", {
+        objectIdentifier: targetRel.phid,
+        transactions: [{ type: graph.conduit.capacityField, value: Number(payload.days) }]
+      });
+    } else if (action === "taskDays") {
+      var dt = taskById[payload.taskId];
+      if (!dt) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var daysVal = (payload.days === null || payload.days === "" || payload.days === undefined) ? null : Number(payload.days);
+      await call("maniphest.edit", {
+        objectIdentifier: dt.phid,
+        transactions: [{ type: graph.conduit.daysField, value: daysVal }]
+      });
+    } else if (action === "assign") {
+      var at = taskById[payload.taskId];
+      if (!at) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      await call("maniphest.edit", {
+        objectIdentifier: at.phid,
+        transactions: [{ type: "owner", value: payload.ownerPHID || null }]
+      });
+    } else if (action === "setColumn") {
+      var st = taskById[payload.taskId];
+      if (!st) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      await call("maniphest.edit", {
+        objectIdentifier: st.phid,
+        transactions: [{ type: "column", value: [String(payload.columnPHID)] }]
+      });
+    } else if (action === "markRoadmap") {
+      var mr = taskById[payload.taskId];
+      if (!mr) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var qRes = await call("maniphest.query", { ids: [Number(payload.taskId)] });
+      var qObj = qRes && qRes[mr.phid] ? qRes[mr.phid] : null;
+      var curD = qObj ? String(qObj.description || "") : "";
+      if (!hasTrigger(curD)) {
+        await call("maniphest.edit", {
+          objectIdentifier: mr.phid,
+          transactions: [{ type: "description", value: appendTriggerLine(curD, graph.pattern) }]
+        });
+      }
+    } else if (action === "close") {
+      var ct = taskById[payload.taskId];
+      if (!ct) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      await call("maniphest.edit", {
+        objectIdentifier: ct.phid,
+        transactions: [{ type: "status", value: "resolved" }]
+      });
+    } else if (action === "move") {
+      var mt = taskById[payload.taskId];
+      if (!mt) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var mTxns = buildReleaseTransactions(mt, payload.release || "", graph.releases);
+      if (mTxns.length) {
+        await call("maniphest.edit", { objectIdentifier: mt.phid, transactions: mTxns });
+      }
+    } else if (action === "carryover") {
+      var fromRel = String(payload.fromRelease || "").trim();
+      var toRel = String(payload.toRelease || "").trim();
+      if (fromRel && toRel && fromRel !== toRel) {
+        for (var ci = 0; ci < graph.tasks.length; ci++) {
+          var ctTask = graph.tasks[ci];
+          if (ctTask.locked || ctTask.closed) { continue; }
+          var cRels = ctTask.releases || [];
+          var cPrim = cRels.length ? cRels[cRels.length - 1] : null;
+          if (cPrim !== fromRel) { continue; }
+          var carryTxns = buildReleaseTransactions(ctTask, toRel, graph.releases);
+          if (carryTxns.length) {
+            await call("maniphest.edit", { objectIdentifier: ctTask.phid, transactions: carryTxns });
+          }
+        }
+      }
+    } else if (action === "place") {
+      var pt = taskById[payload.taskId];
+      if (!pt) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var parentId = Number(payload.parentId || 0);
+      var parentTask = parentId > 0 ? taskById[parentId] : null;
+      var targetRel2 = payload.release || "";
+      var subMoves = [];
+      if (payload.withSubtasks) {
+        var ptRels = pt.releases || [];
+        var fromRelP = ptRels.length ? ptRels[ptRels.length - 1] : "";
+        if (fromRelP !== targetRel2) {
+          var qSub = (pt.subtaskIds || []).slice();
+          var seenSub = {};
+          seenSub[pt.id] = true;
+          var guardSub = 0;
+          while (qSub.length && guardSub < 600) {
+            guardSub++;
+            var sid = qSub.shift();
+            if (!sid || seenSub[sid]) { continue; }
+            seenSub[sid] = true;
+            var sTask = taskById[sid];
+            if (!sTask || sTask.locked) { continue; }
+            var sRels = sTask.releases || [];
+            var sPrimary = sRels.length ? sRels[sRels.length - 1] : "";
+            if (!sTask.closed && sPrimary === fromRelP) { subMoves.push(sTask); }
+            (sTask.subtaskIds || []).forEach(function (kId) { if (!seenSub[kId]) { qSub.push(kId); } });
+          }
+        }
+      }
+      var pTxns = buildReleaseTransactions(pt, targetRel2, graph.releases);
+      var newParents = await computePreservedParents(call, pt.phid, parentTask ? parentTask.phid : null, phidSet);
+      pTxns.push({ type: "parents.set", value: newParents });
+      await call("maniphest.edit", { objectIdentifier: pt.phid, transactions: pTxns });
+      for (var sm = 0; sm < subMoves.length; sm++) {
+        var sTxns = buildReleaseTransactions(subMoves[sm], targetRel2, graph.releases);
+        if (sTxns.length) {
+          await call("maniphest.edit", { objectIdentifier: subMoves[sm].phid, transactions: sTxns });
+        }
+      }
+    } else if (action === "create") {
+      var title = String(payload.title || "").trim();
+      if (!title) { throw new Error("Title is required."); }
+      var desc = String(payload.description || "");
+      if (payload.asRoadmap && !hasTrigger(desc)) {
+        desc = appendTriggerLine(desc, graph.pattern);
+      }
+      var projAdds = [graph.projectPHID];
+      if (payload.release) {
+        for (var rj = 0; rj < graph.releases.length; rj++) {
+          if (graph.releases[rj].name === payload.release) {
+            projAdds.push(graph.releases[rj].phid);
+            break;
+          }
+        }
+      }
+      var cTxns = [
+        { type: "title", value: title },
+        { type: "description", value: desc },
+        { type: "projects.add", value: projAdds }
+      ];
+      if (payload.priority) { cTxns.push({ type: "priority", value: String(payload.priority) }); }
+      if (payload.ownerPHID) { cTxns.push({ type: "owner", value: String(payload.ownerPHID) }); }
+      if (payload.columnPHID) { cTxns.push({ type: "column", value: [String(payload.columnPHID)] }); }
+      if (payload.parentId && taskById[payload.parentId]) {
+        cTxns.push({ type: "parents.set", value: [taskById[payload.parentId].phid] });
+      }
+      if (payload.days !== null && payload.days !== "" && payload.days !== undefined) {
+        cTxns.push({ type: graph.conduit.daysField, value: Number(payload.days) });
+      }
+      var created = await call("maniphest.edit", { transactions: cTxns });
+      if (created && created.object && created.object.id) {
+        createdId = Number(created.object.id);
+      }
+    } else {
+      throw new Error("Unsupported action: " + action);
+    }
+
+    var fresh = await loadWorkboardGraph(call, projectId, options);
+    return { graph: fresh, createdId: createdId };
+  }
+
   var api = {
     DEFAULT_PATTERN: DEFAULT_PATTERN,
     isRegexPattern: isRegexPattern,
@@ -1136,15 +1877,19 @@
     parseTriggerLine: parseTriggerLine,
     findTriggerInText: findTriggerInText,
     hasTrigger: hasTrigger,
+    appendTriggerLine: appendTriggerLine,
     parsePatternList: parsePatternList,
     pickReleasePattern: pickReleasePattern,
+    autoDetectReleasePattern: autoDetectReleasePattern,
     priorityValue: priorityValue,
     callConduit: callConduit,
     makeConduitClient: makeConduitClient,
     loadRoadmapGraph: loadRoadmapGraph,
+    loadWorkboardGraph: loadWorkboardGraph,
     buildReleaseTransactions: buildReleaseTransactions,
     computePreservedParents: computePreservedParents,
     applyMutation: applyMutation,
+    applyWorkboardMutation: applyWorkboardMutation,
     listActiveUsers: listActiveUsers
   };
 

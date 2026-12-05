@@ -87,7 +87,7 @@ function destroy_tasks(array $tasks) {
     } catch (Exception $ex) {
       // Kill any open transaction across all DAO connections so PHP shutdown
       // does not throw AphrontDatabaseTransactionState fatal error.
-      foreach (array($t, new ManiphestTransaction()) as $dao) {
+      foreach (array($t, new ManiphestTransaction(), new PhabricatorProject(), new PhabricatorProjectColumnPosition()) as $dao) {
         try {
           $conn = $dao->establishConnection('w');
           while ($conn->isInsideTransaction()) {
@@ -324,6 +324,105 @@ try {
     t_assert($locked_row !== null && !empty($locked_row['locked']), 'unprivileged viewer sees LOCKED placeholder via PhabricatorHandleQuery');
     if ($locked_row) {
       t_eq($locked_row['title'], 'LOCKED', 'locked tile hides real title');
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Test 6: Assign & Mark as Roadmap on single-task RoadmapGraph
+  // ------------------------------------------------------------------
+  $pm_task = make_temp_task($actor, '[TEST] PM actions task', 'Initial description.');
+  $cleanup[] = $pm_task;
+  add_parent_edge($actor, $pm_task, $root);
+  $alice = id(new PhabricatorUser())->loadOneWhere('username = %s', 'alice');
+  if ($alice) {
+    RoadmapGraph::assign($actor, $pm_task->getID(), $alice->getPHID());
+    $g_assign = RoadmapGraph::load($actor, $root->getID());
+    $assigned_row = null;
+    foreach ($g_assign['tasks'] as $r) {
+      if ((int)$r['id'] === (int)$pm_task->getID()) {
+        $assigned_row = $r;
+        break;
+      }
+    }
+    t_assert($assigned_row !== null && $assigned_row['owner'] === 'alice', 'RoadmapGraph::assign updates task owner to alice');
+  }
+  RoadmapGraph::markRoadmap($actor, $pm_task->getID(), '2.#');
+  $g_marked = RoadmapGraph::load($actor, $root->getID());
+  $marked_row = null;
+  foreach ($g_marked['tasks'] as $r) {
+    if ((int)$r['id'] === (int)$pm_task->getID()) {
+      $marked_row = $r;
+      break;
+    }
+  }
+  t_assert($marked_row !== null && !empty($marked_row['hasRoadmap']), 'RoadmapGraph::markRoadmap sets hasRoadmap=true');
+
+  // ------------------------------------------------------------------
+  // Test 7: Workboard Roadmap Graph (Project #10 Core Workflow)
+  // ------------------------------------------------------------------
+  $wb_id_file = '/opt/roadmap-out/workboard-id.txt';
+  if (is_file($wb_id_file)) {
+    $wb_id = (int)trim(file_get_contents($wb_id_file));
+    $wb = RoadmapWorkboardGraph::load($actor, $wb_id);
+    t_assert($wb !== null, 'RoadmapWorkboardGraph::load loads seeded workboard #'.$wb_id);
+    if ($wb) {
+      t_eq($wb['boardType'], 'workboard', 'workboard graph has boardType=workboard');
+      t_eq($wb['pattern'], 'REL (2.#)', 'workboard auto-detects REL (2.#) release pattern');
+      t_assert(count($wb['tasks']) >= 150, 'workboard loads open tasks (>=150, got '.count($wb['tasks']).')');
+      t_assert((int)$wb['closedAvailableCount'] >= 20, 'workboard reports closedAvailableCount without loading all closed tasks');
+      t_assert(count($wb['columns']) >= 6, 'workboard exposes active board columns');
+      t_assert(count($wb['users']) >= 6, 'workboard exposes active assignable users');
+      t_assert(count($wb['tags']) >= 5, 'workboard exposes non-release category tags');
+
+      // Scoped closed task loader: load closed tasks ONLY for REL (2.100)
+      $wb_closed = RoadmapWorkboardGraph::load($actor, $wb_id, null, null, array(
+        'closedReleases' => array('REL (2.100)'),
+      ));
+      $closed_loaded_count = 0;
+      foreach ($wb_closed['tasks'] as $trow) {
+        if (!empty($trow['closed'])) {
+          $closed_loaded_count++;
+        }
+      }
+      t_assert($closed_loaded_count > 0 && $closed_loaded_count < (int)$wb['closedAvailableCount'],
+        'scoped closed loader fetches only selected release closed tasks (got '.$closed_loaded_count.')');
+
+      // Workboard createTask (asRoadmap=true) + setColumn + cleanup
+      $col_target = $wb['columns'][1]['phid'];
+      $created_wb = RoadmapWorkboardGraph::createTask(
+        $actor,
+        $wb_id,
+        array(
+          'title' => '[TEST] Temp Workboard Roadmap',
+          'description' => 'Testing workboard creation.',
+          'parentId' => 0,
+          'release' => 'REL (2.130)',
+          'columnPHID' => $col_target,
+          'ownerPHID' => $alice ? $alice->getPHID() : null,
+          'priority' => 'high',
+          'days' => 5,
+          'asRoadmap' => true,
+        ),
+        'REL (2.#)');
+      $new_wb_id = (int)$created_wb['createdId'];
+      $new_wb_task = id(new ManiphestTask())->load($new_wb_id);
+      if ($new_wb_task) {
+        $cleanup[] = $new_wb_task;
+      }
+      t_assert($new_wb_id > 0, 'RoadmapWorkboardGraph::createTask creates roadmap task on workboard');
+      $found_wb = null;
+      foreach ($created_wb['graph']['tasks'] as $trow) {
+        if ((int)$trow['id'] === $new_wb_id) {
+          $found_wb = $trow;
+          break;
+        }
+      }
+      t_assert(
+        $found_wb !== null
+          && !empty($found_wb['hasRoadmap'])
+          && $found_wb['columnPHID'] === $col_target
+          && in_array('REL (2.130)', $found_wb['releases']),
+        'workboard-created roadmap task has hasRoadmap=true, chosen column, and release tag');
     }
   }
 } finally {

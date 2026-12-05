@@ -7,6 +7,8 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 ## Key Features
 
 - **Zero-schema Maniphest embed:** Add the single line `RoadmapPhabricatorRender` to any task description to render its interactive release board in place, hide the stock Related Objects task graph, and fold noisy non-comment history updates while leaving comments untouched.
+- **Workboard Roadmap & PM Planning Mode:** Open any Phabricator project workboard (workflow or backlog with 200–600+ tasks) as an interactive release roadmap via the **`Roadmap View`** button on `/project/board/<id>/` (navigating to `/roadmap/board/<id>/` in the server extension, or toggling an inline full-viewport overlay in the Chrome extension). Includes dynamic workboard column filter pills, tag & `Needs Triage` / `Unassigned` / `Roadmaps` filters, independently scrollable release bands, `No release` triage sorting, a scoped **`+ Closed (N)`** loader, a remembered **Current Release** selector, auto-detected release patterns (including spaces/parentheses like `REL (2.#)`), and **`+ New Roadmap`** creation.
+- **2-click inline Assignment, Column Move, `Set parent…` & `Mark as Roadmap`:** Click any card's owner badge (or right-click → **Assign to…**) to reassign tasks in two clicks; click a workboard card's column badge to move workboard columns; use **Set parent…** for searchable reparenting/detaching across large boards; and use **Mark as Roadmap** to promote any task into a roadmap epic.
 - **Executive health & risk strip:** A live progress bar in the header summarizes overall completion (`done / total (%) · Xd open`) alongside a clickable **`⚠ N risks`** pill (highlighting backward dependencies, overdue deadlines, and open spillover sitting in past releases).
 - **Instant search & quick filter bar:** Press `/` (or click the search box) to filter by title, `T`-number, owner, status, or release, or toggle one-click chips (**Unestimated**, **Hot / Blocked**, **Stale**, **Risks**) and an **All owners** dropdown. Non-matching cards dim cleanly while folded past-release bands and collapsed parent nests automatically unfold to reveal every matching card — and fold back when you clear the filter.
 - **1-click "Carry Over Spillover" on past releases:** When a past release band still has open tasks, click the **`↪ Move N to <current>`** pill in the band header (or right-click the band → **Move N open tasks to `<current>`**) to move all open spillover tasks to the current release in one shot across Phabricator embedded, Chrome extension, and standalone `--edit` modes.
@@ -102,7 +104,7 @@ The left rail of each card encodes Phabricator priority by both width and color:
 
 Menus are strictly scoped to what you right-click:
 
-- **Task tile menu:** **Set release** (inline picker, moves without page reload), **Edit task** (opens Maniphest edit in its own window and reloads the board with folds intact when saved/closed), **Set Fibonacci days** (sets *that task's* days field, even if it has no release tag), **Add subtask** (opens Phabricator's full native Create Task dialog with *that task* as Parent Task and its release pre-filled), **Close**, **Close as duplicate**, and **Open Tnnn**.
+- **Task tile menu:** **Assign to…** (searchable user picker, also available by clicking any card's owner label), **Set release** (inline picker, moves without page reload), **Set column** (workboard mode, also available by clicking the card's column badge), **Set parent…** (searchable roadmap/task picker or detach to top level), **Mark as Roadmap**, **Edit task** (opens Maniphest edit in its own window and reloads the board with folds intact when saved/closed), **Set Fibonacci days** (sets *that task's* days field, even if it has no release tag), **Add subtask** (opens Create Task with *that task* as Parent Task and its release pre-filled), **Close**, **Close as duplicate**, and **Open Tnnn**.
 
 ![Task tile context menu.](docs/screenshots/menu-task.png)
 
@@ -121,6 +123,36 @@ Inside Phabricator, **Add task** and **Add subtask** open Phabricator's full nat
 Because moving cards, changing release tags, and linking subtasks generates lots of activity entries on a roadmap task, non-comment timeline operations (`.phui-timeline-minor-event`) on the roadmap task's own page start folded behind compact `▸ Show N history updates` toggle bars in chronological order. Task comments (`.phui-timeline-major-event`) remain fully visible and untouched.
 
 ![Non-comment timeline history folded behind a collapsible toggle bar right above the comment box on T35.](docs/screenshots/timeline-folded.png)
+
+---
+
+## Workboard Roadmap & PM Planning Mode
+
+Beyond single-epic task roadmaps, you can open **any Phabricator project workboard** (workflows, sprints, or backlogs with 200–600+ open tasks across multiple columns and owners) as an interactive release roadmap — with **no master parent task required**:
+
+### How to Open It
+- **With the Phabricator server extension installed:** Open any workboard (`/project/board/<id>/`) or project page (`/project/view/<id>/`) and click the **`Roadmap View`** pill in Phabricator's top navigation bar — or bookmark `/roadmap/board/<id>/` directly.
+- **With the Chrome / Chromium extension (zero server install):** Open any `/project/board/<id>/` page and click the injected **`Roadmap View`** button in the workboard action bar (or flip the switch in the extension toolbar popup) to toggle a full-viewport roadmap overlay right inside the workboard. Click **`← Workboard`** to return to Phabricator's native columns.
+
+![High-contrast Roadmap View button in Phabricator's top navigation bar on a project workboard (/project/board/10/).](docs/screenshots/workboard-entry.png)
+
+### Designed for Real 200–600+ Task Workboards
+- **Color-coded workboard columns & 1-click filtering:** Every column on the board (`Incoming`, `Backlog`, `Sprint`, `Doing`, `On Hold`, `To Deploy`, `Done`, or any custom column names) gets a distinct color scheme shown both in the top **Column Filter Strip** and as a clickable badge on each card. Unlike single-task roadmaps (which dim non-matching cards), workboard filters **hide non-matching branches** (keeping ancestor context for matching subtasks) so clicking **`Incoming (24)`** or **`Unassigned (46)`** immediately clears clutter.
+- **Independently scrollable release bands:** Each release column scrolls vertically on its own — scrolling deep into **`No release`** while triaging incoming requests never scrolls your target release bands off-screen, and clicking cross-release breadcrumbs or performing inline edits preserves every other column's scroll position.
+- **Fast `No release` triage & progressive rendering:** Sort **`No release`** by **Priority**, **Workboard column**, **Unassigned first**, or **Newest**. Large unfiltered columns progressively cap initial rendering at 50 top-level branches (**Show 50 more** / **All**) to stay snappy at 60 fps.
+- **Auto-detected release patterns & remembered Current Release:** If the configured pattern does not match tags on the workboard, the board automatically detects versioned project tag groups (including spaces and parentheses like `REL (2.#)` → `REL (2.100)`, `REL (2.110)`, `REL (2.120)`). Switch patterns live from the **`Pattern:`** pill in the header, and pick the active **`Current`** release from the header dropdown (remembered per project in `localStorage`). Non-release project tags (`Bug`, `Maintenance`, team/client tags) appear as subtle tag pills and populate the **All tags** filter dropdown.
+- **Scale-safe loading & scoped `+ Closed (N)` loader:** Workboard mode loads open tasks belonging strictly to that project (capped at 500, without crawling unbounded external trees; parents or subtasks outside the project appear as clickable `↗ Tnnn` links). The header health bar still reflects total board progress including closed tasks (`33 / 200 done (17%) · 167 open`), and clicking **`+ Closed (N)`** lets you load archived/closed tasks scoped to specific release(s) and/or column(s) so thousands of historical tasks never freeze the browser.
+
+![Workboard Roadmap view of a 200-task multi-user project (/roadmap/board/10/) with color-coded column filters, Current Release picker, No release triage sort, capacity bars, and independently scrollable release bands.](docs/screenshots/workboard-roadmap.png)
+
+### Rapid PM Planning Actions (Workboard & Single-Task Roadmaps)
+- **2-click inline `Assign to…`:** Click any card's owner badge (or right-click → **Assign to…**) to open a searchable user picker and reassign tasks in two clicks — available on both workboards and single-task roadmaps.
+- **2-click inline `Set column`:** Click any workboard card's colored column badge (or right-click → **Set column**) to move it between Phabricator workboard columns without leaving the roadmap.
+- **Searchable `Set parent…` modal:** Right-click any card → **Set parent…** to attach it under any roadmap epic or task on the board (roadmaps listed first, with instant search and **click to show all**) or detach to **Top level** (`parentId = 0`, always preserving external parents outside the board).
+- **`+ New Roadmap` & `Mark as Roadmap`:** Click **`+ New Roadmap`** in the header to create a new roadmap epic directly on the workboard (with release, column, owner, priority, effort, and `RoadmapPhabricatorRender` pre-wired), or right-click any existing task → **Mark as Roadmap** to promote it into a roadmap tree.
+- **Drag-and-drop & `Shift + Drag`:** Drag a card onto another card to make it a subtask; drop into open space in a release band to place it at top level (`parentId = 0`); hold **`Shift`** to move its open same-release descendants together. Rapid consecutive inline edits are automatically sequenced so earlier network responses never overwrite newer clicks.
+
+![Daily triage flow: Incoming column filter active with the 2-click searchable Assign popover open on a card.](docs/screenshots/workboard-triage.png)
 
 ---
 
@@ -182,10 +214,10 @@ If you cannot install the PHP extension on your company Phabricator server, use 
      - **Release Tag Patterns** (one per line, e.g. `2.#`, `Sprint-*`, `2.100,2.120,2.140` — the extension automatically picks whichever pattern matches each task tree)
      - Optional **Custom Days Field** (auto-detected if blank)
    - Click **Save Profile**.
-4. **Use on any Maniphest task (`/T123`):**
-   - Tasks containing `RoadmapPhabricatorRender` render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically).
-   - On any task **without** the trigger line, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline and remember that choice across reloads — without adding any trigger text to the task description.
-   - Use **Add task** / **Add subtask** (Phabricator-styled in-board dialog with live Conduit assignees, priority, release, Fibonacci days, and description), **Set Fibonacci days**, drag-and-drop, **Enlarge**, and **F11** browser fullscreen — every edit writes to Phabricator via Conduit and refreshes live on `F5`.
+4. **Use on Maniphest tasks (`/T123`) and Project Workboards (`/project/board/<id>/`):**
+   - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** the trigger line, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline and remember that choice across reloads — without adding any trigger text to the task description.
+   - **Workboards (`/project/board/<id>/`):** Click the injected **`Roadmap View`** button in the workboard action bar (or flip the switch in the extension toolbar popup) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills, 2-click inline `Assign` & `Set column`, `Set parent…`, `Mark as Roadmap`, `+ New Roadmap`, and scoped `+ Closed` loading.
+   - Every edit (drag-and-drop, `Shift + Drag`, inline `Assign`, `Set column`, `Set Fibonacci days`, `Create Task / Subtask / Roadmap`, `Enlarge`, `F11` fullscreen) writes straight to Phabricator via Conduit and refreshes live on `F5`.
 5. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
 
 ---
@@ -261,7 +293,7 @@ Start the pinned stock Phabricator (2021-03-12, PHP 5.6.40) + MySQL 5.7 containe
 docker compose up -d
 ```
 
-Open [http://phabricator.localtest.me:8088/T35](http://phabricator.localtest.me:8088/T35) (demo login is seeded by [docker/phabricator/seed.php](docker/phabricator/seed.php)).
+Open [http://phabricator.localtest.me:8088/T35](http://phabricator.localtest.me:8088/T35) for the single-task roadmap demo (seeded by [docker/phabricator/seed.php](docker/phabricator/seed.php)), or [http://phabricator.localtest.me:8088/project/board/10/](http://phabricator.localtest.me:8088/project/board/10/) and [http://phabricator.localtest.me:8088/roadmap/board/10/](http://phabricator.localtest.me:8088/roadmap/board/10/) for the 200-task multi-user workboard demo (seeded by [docker/phabricator/seed_workboard.php](docker/phabricator/seed_workboard.php)).
 
 Run the full automated test suite (PHP 5.6 syntax lint, JS full + view-only syntax check, shared vendor sync check, PHP unit tests, JS unit tests, live local Phabricator integration tests, headless Playwright E2E tests, and headless MV3 Chrome extension E2E tests):
 
@@ -272,7 +304,7 @@ python tests/run.py
 Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
 
 ```powershell
-python scripts/package.py --version 1.3.0
+python scripts/package.py --version 1.4.0
 ```
 
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).

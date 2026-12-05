@@ -6,6 +6,7 @@ Runs 100% headless (no visible windows, zero desktop interference).
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -17,6 +18,38 @@ SHOTS_DIR = ROOT / "out" / "test-shots"
 BASE_URL = os.environ.get("PHAB_URL", "http://phabricator.localtest.me:8088")
 PHAB_USER = os.environ.get("PHAB_USER", "admin")
 PHAB_PASS = os.environ.get("PHAB_PASS", "Roadmap-Dev-2021")
+CONTAINER = "phab-roadmap-phabricator-1"
+
+
+def destroy_temp_tasks(task_ids):
+    clean = [int(i) for i in task_ids if i]
+    if not clean:
+        return
+    ids_literal = ",".join(str(i) for i in clean)
+    php = f"""<?php
+require_once '/srv/phabricator/scripts/init/init-script.php';
+$viewer = PhabricatorUser::getOmnipotentUser();
+$tasks = id(new ManiphestTaskQuery())->setViewer($viewer)->withIDs(array({ids_literal}))->execute();
+foreach ($tasks as $t) {{
+  try {{
+    $pos_table = new PhabricatorProjectColumnPosition();
+    queryfx($pos_table->establishConnection('w'), 'DELETE FROM %T WHERE objectPHID = %s', $pos_table->getTableName(), $t->getPHID());
+    id(new PhabricatorDestructionEngine())->destroyObject($t);
+  }} catch (Exception $ex) {{
+    foreach (array($t, new ManiphestTransaction(), new PhabricatorProject(), new PhabricatorProjectColumnPosition()) as $dao) {{
+      try {{
+        $conn = $dao->establishConnection('w');
+        while ($conn->isInsideTransaction()) {{ $conn->killTransaction(); }}
+      }} catch (Exception $inner) {{}}
+    }}
+  }}
+}}
+"""
+    subprocess.run(
+        ["docker", "exec", "-i", CONTAINER, "php"],
+        input=php.encode("utf-8"),
+        capture_output=True,
+    )
 
 passed = 0
 failed = 0
@@ -1460,7 +1493,487 @@ def run_live_tests(browser):
             f"Live Shift+Drag cleanup restores Q Cache warmup subtree back to 2.120 cleanly (got {sh_back})",
         )
 
+    # 10b. Single-task roadmap (/T35): 2-click inline Assign + Set Parent menu item parity (ADR 0004 shared PM actions)
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector('iframe[src*="/roadmap/embed/"]', timeout=10000)
+    frame_back = page.locator('iframe[src*="/roadmap/embed/"]').first.content_frame
+    frame_back.locator(".rm-card").first.wait_for(timeout=8000)
+    st_card = frame_back.locator('.rm-card:not(.rm-locked)', has_text="Q Speed").first
+    st_id = st_card.get_attribute("data-id")
+    st_orig_owner = (st_card.locator(".rm-owner").text_content() or "").strip()
+    st_next_owner = "alice" if st_orig_owner != "alice" else "admin"
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST") as st_assign:
+        st_card.locator(".rm-owner.is-editable").click()
+        frame_back.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{st_next_owner}").first.click()
+    page.wait_for_timeout(250)
+    t_assert(
+        st_assign.value.status == 200
+        and st_assign.value.json().get("ok") is True
+        and (frame_back.locator(f'.rm-card[data-id="{st_id}"] .rm-owner').text_content() or "").strip() == st_next_owner,
+        f"Single-task roadmap 2-click inline Assign updates T{st_id} owner to {st_next_owner}",
+    )
+    # Restore single-task owner cleanly (scroll .rm-scroll to top so sticky header never overlaps top card)
+    frame_back.locator(".rm-scroll").evaluate("el => { el.scrollTop = 0; }")
+    page.wait_for_timeout(120)
+    with page.expect_response(lambda r: f"/roadmap/api/{root_id}/" in r.url and r.request.method == "POST"):
+        frame_back.locator(f'.rm-card[data-id="{st_id}"] .rm-owner.is-editable').click()
+        if st_orig_owner == "(none)":
+            frame_back.locator(".rm-quick-pop .rm-quick-item", has_text="(Unassigned)").first.click()
+        else:
+            frame_back.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{st_orig_owner}").first.click()
+    page.wait_for_timeout(150)
+
+    # Verify single-task context menu exposes Assign to..., Set parent..., and Mark as Roadmap
+    frame_back.locator(f'.rm-card[data-id="{st_id}"]').click(button="right")
+    page.wait_for_timeout(100)
+    st_menu_txt = frame_back.locator("#rm-menu").text_content() or ""
+    t_assert(
+        "Assign to" in st_menu_txt and "Set parent" in st_menu_txt,
+        f"Single-task context menu includes Assign to... and Set parent... (got {st_menu_txt!r})",
+    )
+    page.keyboard.press("Escape")
+
     page.screenshot(path=str(SHOTS_DIR / "live-board.png"))
+
+    # 11. Live Workboard Roadmap tests against seeded Project #10 Core Workflow
+    wb_id_file = ROOT / "out" / "workboard-id.txt"
+    if wb_id_file.is_file():
+        wb_id = int(wb_id_file.read_text(encoding="utf-8").strip())
+        # 11a. Stock Phabricator /project/board/<id>/ and /project/view/<id>/ show high-contrast Roadmap View navbar pill
+        page.goto(f"{BASE_URL}/project/board/{wb_id}/", wait_until="networkidle")
+        wb_link = page.locator(f'a.rm-nav-roadmap-btn[href="/roadmap/board/{wb_id}/"]')
+        t_assert(
+            wb_link.count() >= 1 and wb_link.first.is_visible(),
+            f"Stock Phabricator /project/board/{wb_id}/ displays high-contrast top-bar Roadmap View pill",
+        )
+        page.goto(f"{BASE_URL}/project/view/{wb_id}/", wait_until="networkidle")
+        t_assert(
+            page.locator(f'a.rm-nav-roadmap-btn[href="/roadmap/board/{wb_id}/"]').count() >= 1,
+            f"Stock Phabricator /project/view/{wb_id}/ also displays top-bar Roadmap View pill",
+        )
+
+        # 11b. Dedicated /roadmap/board/<id>/ loads Core Workflow with 200-task multi-user PM controls
+        page.goto(f"{BASE_URL}/roadmap/board/{wb_id}/", wait_until="networkidle")
+        page.wait_for_selector("#rm-board .rm-col", timeout=10000)
+        page.wait_for_timeout(300)
+        t_assert(
+            "Core Workflow" in (page.locator("#rm-title").text_content() or "")
+            and page.locator("#rm-app.is-workboard").count() == 1
+            and page.locator("#rm-colbar .rm-col-chip").count() >= 7
+            and page.locator("#rm-current-rel").count() == 1
+            and "REL (2.#)" in (page.locator("#rm-pattern-btn").text_content() or "")
+            and page.locator("#rm-new-roadmap").is_visible()
+            and page.locator("#rm-closed-btn").is_visible(),
+            "Workboard roadmap renders Core Workflow header, column strip, current release picker, pattern badge, + New Roadmap, and + Closed",
+        )
+        health_txt = page.locator("#rm-health .rm-health-text").text_content() or ""
+        t_assert(
+            not health_txt.startswith("0 /") and "done (" in health_txt and "open" in health_txt,
+            f"Workboard health strip includes closedAvailableCount instead of showing 0 done (got {health_txt!r})",
+        )
+        # Distinct column color classes on column chips & card badges
+        col_tones = page.evaluate(
+            """() => {
+            const set = new Set();
+            document.querySelectorAll('#rm-colbar .rm-col-chip').forEach(el => {
+                const m = el.className.match(/rm-ctone-[a-z]+/);
+                if (m) set.add(m[0]);
+            });
+            return set.size;
+        }"""
+        )
+        t_assert(col_tones >= 6, f"Workboard column chips use distinct color schemes (got {col_tones} tones)")
+
+        # Set Parent modal options must not squish vertically
+        page.locator('.rm-col[data-release="REL (2.120)"] .rm-card').first.click(button="right")
+        page.locator("#rm-menu button", has_text="Set parent").click()
+        page.wait_for_selector(".rm-parent-opt", timeout=4000)
+        opt_heights = page.evaluate(
+            """() => Array.from(document.querySelectorAll('.rm-parent-opt')).slice(0, 6).map(el => Math.round(el.getBoundingClientRect().height))"""
+        )
+        t_assert(
+            len(opt_heights) >= 4 and all(h >= 24 for h in opt_heights),
+            f"Set Parent picker rows must keep full readable height >=24px (got {opt_heights})",
+        )
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(120)
+
+        # Cross-release breadcrumb click in REL (2.120) must NOT reset REL (2.120)'s scrollTop to 0!
+        scroll_check = page.evaluate(
+            """() => {
+            const col120 = document.querySelector('.rm-col[data-release="REL (2.120)"] .rm-col-nest');
+            const crumbBtn = document.querySelector('.rm-col[data-release="REL (2.120)"] .rm-crumb button');
+            if (!col120 || !crumbBtn) return null;
+            col120.scrollTop = 360;
+            const before = col120.scrollTop;
+            crumbBtn.click();
+            return { before, afterImmediate: document.querySelector('.rm-col[data-release="REL (2.120)"] .rm-col-nest').scrollTop };
+        }"""
+        )
+        page.wait_for_timeout(200)
+        after_settle = page.evaluate(
+            """() => {
+            const col120 = document.querySelector('.rm-col[data-release="REL (2.120)"] .rm-col-nest');
+            return col120 ? col120.scrollTop : -1;
+        }"""
+        )
+        if scroll_check is not None:
+            t_assert(
+                scroll_check["before"] >= 200 and after_settle >= scroll_check["before"] - 10,
+                f"Clicking cross-release breadcrumb must NOT scroll source column REL (2.120) back to top (before={scroll_check}, after={after_settle})",
+            )
+            page.evaluate("""() => { const n = document.querySelector('.rm-col[data-release="REL (2.120)"] .rm-col-nest'); if (n) n.scrollTop = 0; }""")
+
+        # 11c. Clicking a workboard column filter chip (Incoming) filters out non-matching cards cleanly
+        incoming_chip = page.locator("#rm-colbar .rm-col-chip", has_text="Incoming").first
+        incoming_chip.click()
+        page.wait_for_timeout(200)
+        filtered_cards = page.locator("#rm-board .rm-card").count()
+        t_assert(
+            incoming_chip.evaluate("el => el.classList.contains('on')")
+            and 10 <= filtered_cards <= 30,
+            f"Incoming column filter isolates incoming tasks cleanly (got {filtered_cards} visible cards)",
+        )
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(200)
+
+        # 11d. 2-click inline Assign popover on a card's owner badge + restore
+        sample_card = page.locator('.rm-col[data-release="REL (2.120)"] .rm-card').first
+        sample_id = sample_card.get_attribute("data-id")
+        orig_owner = (sample_card.locator(".rm-owner").text_content() or "").strip()
+        target_user = "bob" if orig_owner != "bob" else "alice"
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as assign_resp:
+            sample_card.locator(".rm-owner.is-editable").click()
+            page.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{target_user}").first.click()
+        page.wait_for_timeout(250)
+        t_assert(
+            assign_resp.value.status == 200
+            and assign_resp.value.json().get("ok") is True
+            and (page.locator(f'.rm-card[data-id="{sample_id}"] .rm-owner').text_content() or "").strip() == target_user,
+            f"2-click inline Assign updates T{sample_id} owner to {target_user}",
+        )
+        # Restore original owner cleanly
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator(f'.rm-card[data-id="{sample_id}"] .rm-owner.is-editable').click()
+            if orig_owner == "(none)":
+                page.locator(".rm-quick-pop .rm-quick-item", has_text="(Unassigned)").first.click()
+            else:
+                page.locator(".rm-quick-pop .rm-quick-item", has_text=f"@{orig_owner}").first.click()
+        page.wait_for_timeout(200)
+
+        # 11e. 2-click inline Set Column popover on a card's column badge + restore
+        orig_col = (page.locator(f'.rm-card[data-id="{sample_id}"] .rm-col-badge').text_content() or "").strip()
+        target_col = "On Hold" if orig_col != "On Hold" else "Doing"
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as col_resp:
+            page.locator(f'.rm-card[data-id="{sample_id}"] .rm-col-badge.is-editable').click()
+            page.locator(".rm-quick-pop .rm-quick-item", has_text=target_col).first.click()
+        page.wait_for_timeout(250)
+        t_assert(
+            col_resp.value.status == 200
+            and col_resp.value.json().get("ok") is True
+            and (page.locator(f'.rm-card[data-id="{sample_id}"] .rm-col-badge').text_content() or "").strip() == target_col,
+            f"2-click inline Set Column moves T{sample_id} to {target_col}",
+        )
+        # Restore original column
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator(f'.rm-card[data-id="{sample_id}"] .rm-col-badge.is-editable').click()
+            page.locator(".rm-quick-pop .rm-quick-item", has_text=orig_col).first.click()
+        page.wait_for_timeout(200)
+
+        # 11f. Scoped + Closed loader loads ONLY selected release closed tasks, then hides them again
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as closed_resp:
+            page.locator("#rm-closed-btn").click()
+            page.locator('.rm-closed-pop input[value="REL (2.100)"]').check()
+            page.locator(".rm-closed-pop button.rm-btn-primary").click()
+        page.wait_for_timeout(250)
+        closed_data = closed_resp.value.json()
+        closed_in_graph = [t for t in (closed_data.get("graph", {}).get("tasks") or []) if t.get("closed")]
+        t_assert(
+            closed_resp.value.status == 200
+            and len(closed_in_graph) > 0
+            and "1 scope" in (page.locator("#rm-closed-btn").text_content() or ""),
+            f"Scoped + Closed loader fetched {len(closed_in_graph)} closed tasks for REL (2.100)",
+        )
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator("#rm-closed-btn").click()
+            page.locator(".rm-closed-pop button", has_text="Hide closed").click()
+        page.wait_for_timeout(200)
+
+        # 11g. Tag dropdown, Needs Triage, Unassigned, and Roadmaps filter chips (ADR 0004)
+        page.locator("#rm-tag-filter").select_option("Bug")
+        page.wait_for_timeout(150)
+        bug_matches = page.locator("#rm-board .rm-card.is-match").count()
+        bug_tagged = page.locator("#rm-board .rm-card.is-match .rm-tag-pill", has_text="Bug").count()
+        t_assert(
+            bug_matches > 0 and bug_tagged == bug_matches,
+            f"Tag dropdown ('Bug') isolates Bug-tagged cards (matches={bug_matches}, tagged={bug_tagged})",
+        )
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(120)
+
+        page.locator("#rm-chip-roadmaps").click()
+        page.wait_for_timeout(150)
+        rm_cards = page.locator("#rm-board .rm-card").count()
+        rm_badges = page.locator("#rm-board .rm-card .rm-badge").count()
+        t_assert(
+            rm_cards >= 4 and rm_badges == rm_cards,
+            f"Roadmaps chip isolates roadmap epics cleanly (cards={rm_cards}, badges={rm_badges})",
+        )
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(120)
+
+        page.locator("#rm-chip-triage").click()
+        page.wait_for_timeout(150)
+        triage_cards = page.locator("#rm-board .rm-card").count()
+        t_assert(triage_cards >= 10, f"Needs Triage chip isolates triage tasks (got {triage_cards})")
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(120)
+
+        page.locator("#rm-chip-unassigned").click()
+        page.wait_for_timeout(150)
+        unass_cards = page.locator("#rm-board .rm-card").count()
+        unass_none = page.locator("#rm-board .rm-card .rm-owner.is-none").count()
+        t_assert(
+            unass_cards >= 10 and unass_none >= unass_cards - 3,
+            f"Unassigned chip isolates unassigned tasks (cards={unass_cards}, none={unass_none})",
+        )
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(150)
+
+        # 11h. Progressive 50-card cap (Show more / All) + No release triage Sort dropdown
+        no_rel_col = page.locator('.rm-col[data-release=""]')
+        initial_no_rel_branches = no_rel_col.locator(".rm-cards > .rm-branch").count()
+        show_all_btn = no_rel_col.locator(".rm-show-more", has_text="All (")
+        t_assert(
+            initial_no_rel_branches == 50 and show_all_btn.count() == 1,
+            f"No release column progressively caps initial render at 50 top-level branches with All button (got {initial_no_rel_branches})",
+        )
+        if show_all_btn.count() == 1:
+            show_all_btn.click()
+            page.wait_for_timeout(150)
+            expanded_branches = no_rel_col.locator(".rm-cards > .rm-branch").count()
+            t_assert(
+                expanded_branches > initial_no_rel_branches,
+                f"Clicking All expands No release beyond 50-branch cap ({initial_no_rel_branches} -> {expanded_branches})",
+            )
+        page.locator("#rm-unplanned-sort").select_option("unassigned")
+        page.wait_for_timeout(150)
+        first_unplanned_owner = (no_rel_col.locator(".rm-card .rm-owner").first.text_content() or "").strip()
+        t_assert(
+            first_unplanned_owner == "(none)",
+            f"No release Sort='Unassigned first' puts unassigned task first (got {first_unplanned_owner!r})",
+        )
+        page.locator("#rm-unplanned-sort").select_option("priority")
+        page.wait_for_timeout(120)
+
+        # 11i. Current Release dropdown + localStorage persistence across reload + restore
+        orig_cur_rel = page.locator("#rm-current-rel").input_value()
+        alt_cur_rel = "REL (2.130)" if orig_cur_rel != "REL (2.130)" else "REL (2.120)"
+        page.locator("#rm-current-rel").select_option(alt_cur_rel)
+        page.wait_for_timeout(200)
+        t_assert(
+            page.locator(f'.rm-col[data-release="{alt_cur_rel}"].rm-current').count() == 1,
+            f"Changing Current Release selector promotes {alt_cur_rel} to green current band",
+        )
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#rm-current-rel", timeout=10000)
+        t_assert(
+            page.locator("#rm-current-rel").input_value() == alt_cur_rel,
+            f"Current Release selection ({alt_cur_rel}) persists in localStorage across reload",
+        )
+        page.locator("#rm-current-rel").select_option(orig_cur_rel)
+        page.wait_for_timeout(180)
+
+        # 11j. Pattern Editor modal switches release pattern live and restores cleanly
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator("#rm-pattern-btn").click()
+            page.locator(".rm-modal input[type='text']").fill("REL (2.120),REL (2.130)")
+            page.locator(".rm-modal button[type='submit']").click()
+        page.wait_for_timeout(250)
+        rel_cols_after = page.locator("#rm-board .rm-col").count()
+        t_assert(
+            rel_cols_after == 3 and "REL (2.120),REL (2.130)" in (page.locator("#rm-pattern-btn").text_content() or ""),
+            f"Pattern editor reloads board with exact selected release list (cols={rel_cols_after})",
+        )
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator("#rm-pattern-btn").click()
+            page.locator(".rm-modal input[type='text']").fill("REL (2.#)")
+            page.locator(".rm-modal button[type='submit']").click()
+        page.wait_for_timeout(250)
+
+        # 11k. External parent link (↗ T35) on CW-081 + Details panel shows Column, Tags, External parents
+        page.locator("#rm-search").fill("CW-081")
+        page.wait_for_timeout(180)
+        ext_link = page.locator("#rm-board .rm-card .rm-ext-links a").first
+        t_assert(
+            ext_link.count() == 1 and "\u2197" in (ext_link.text_content() or ""),
+            "CW-081 renders clickable external parent link outside workboard",
+        )
+        page.locator("#rm-board .rm-card .rm-more").first.click()
+        page.wait_for_timeout(120)
+        panel_txt = page.locator("#rm-panel").text_content() or ""
+        t_assert(
+            "Workboard column" in panel_txt and "External parents" in panel_txt,
+            f"Workboard + Details panel displays Workboard column and External parents (got {panel_txt[:160]!r})",
+        )
+        page.keyboard.press("Escape")
+        page.locator("#rm-filter-clear").click()
+        page.wait_for_timeout(150)
+
+        # 11l. Workboard Workload Drawer lists multi-user matrix and 1-click filters
+        page.locator("#rm-workload").click()
+        page.wait_for_timeout(150)
+        wb_wl_txt = page.locator("#rm-workload-drawer").text_content() or ""
+        t_assert(
+            "@alice" in wb_wl_txt and "@frank" in wb_wl_txt and "(unassigned)" in wb_wl_txt,
+            "Workboard Workload drawer shows multi-user open days matrix including (unassigned)",
+        )
+        page.locator("#rm-workload").click()
+        page.wait_for_timeout(100)
+
+        # 11m. Workboard in-board Set Fibonacci days (2-click popover) & Set capacity modal (no JX.Workflow) + restore
+        days_card = page.locator('.rm-col[data-release="REL (2.120)"] .rm-card:has(.rm-days.is-editable)').first
+        days_card_id = days_card.get_attribute("data-id")
+        orig_days_txt = (days_card.locator(".rm-days").text_content() or "").strip()
+        orig_days_num = orig_days_txt.replace("d", "")
+        next_days_num = "5" if orig_days_num != "5" else "8"
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as d_resp:
+            days_card.locator(".rm-days.is-editable").click()
+            page.locator(".rm-fib-pop button", has_text=next_days_num).first.click()
+        page.wait_for_timeout(200)
+        t_assert(
+            d_resp.value.status == 200
+            and (page.locator(f'.rm-card[data-id="{days_card_id}"] .rm-days').text_content() or "").strip() == f"{next_days_num}d",
+            f"Workboard inline Fibonacci popover updates T{days_card_id} to {next_days_num}d",
+        )
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator(f'.rm-card[data-id="{days_card_id}"] .rm-days.is-editable').click()
+            page.locator(".rm-fib-pop button", has_text=orig_days_num).first.click()
+        page.wait_for_timeout(150)
+
+        page.locator('.rm-col[data-release="REL (2.130)"] .rm-col-head').click(button="right")
+        page.locator("#rm-menu button", has_text="Set Fibonacci days").click()
+        page.wait_for_selector('.rm-modal select[name="days"]', timeout=4000)
+        orig_cap = page.locator('.rm-modal select[name="days"]').input_value()
+        next_cap = "34" if orig_cap != "34" else "55"
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as cap_resp:
+            page.locator('.rm-modal select[name="days"]').select_option(next_cap)
+            page.locator('.rm-modal button[type="submit"]').click()
+        page.wait_for_timeout(200)
+        t_assert(
+            cap_resp.value.status == 200 and f"/ {next_cap} days" in (page.locator('.rm-col[data-release="REL (2.130)"] .rm-col-meta').text_content() or ""),
+            f"Workboard release-band Set capacity in-board modal updates REL (2.130) capacity to {next_cap}d",
+        )
+        page.locator('.rm-col[data-release="REL (2.130)"] .rm-col-head').click(button="right")
+        page.locator("#rm-menu button", has_text="Set Fibonacci days").click()
+        with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST"):
+            page.locator('.rm-modal select[name="days"]').select_option(orig_cap)
+            page.locator('.rm-modal button[type="submit"]').click()
+        page.wait_for_timeout(150)
+
+        # 11n + 11o. + New Roadmap, + Add task, Mark as Roadmap, Set Parent (Show all + search + save + detach), and Workboard Drag-and-Drop (with guaranteed cleanup)
+        temp_wb_ids = []
+        try:
+            # Create a temporary Roadmap via + New Roadmap modal
+            with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as nr_resp:
+                page.locator("#rm-new-roadmap").click()
+                page.wait_for_selector('.rm-phab-dialog input[name="title"]', timeout=4000)
+                page.locator('.rm-phab-dialog input[name="title"]').fill("[E2E] Temp Workboard Epic")
+                page.locator('.rm-phab-dialog select').nth(0).select_option("REL (2.130)")
+                page.locator('.rm-phab-dialog button[type="submit"]').click()
+            nr_json = nr_resp.value.json()
+            epic_id = int(nr_json.get("createdId") or 0)
+            if epic_id:
+                temp_wb_ids.append(epic_id)
+            page.wait_for_timeout(250)
+            t_assert(
+                epic_id > 0
+                and page.locator(f'.rm-col[data-release="REL (2.130)"] .rm-card[data-id="{epic_id}"] .rm-badge').count() == 1,
+                f"+ New Roadmap modal creates T{epic_id} in REL (2.130) with ROADMAP badge",
+            )
+
+            # Create a regular task via column + Add task footer button
+            with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as nt_resp:
+                page.locator('.rm-col[data-release="REL (2.130)"] .rm-col-add').click()
+                page.wait_for_selector('.rm-phab-dialog input[name="title"]', timeout=4000)
+                page.locator('.rm-phab-dialog input[name="title"]').fill("[E2E] Temp Workboard Child")
+                page.locator('.rm-phab-dialog button[type="submit"]').click()
+            nt_json = nt_resp.value.json()
+            child_id = int(nt_json.get("createdId") or 0)
+            if child_id:
+                temp_wb_ids.append(child_id)
+            page.wait_for_timeout(250)
+            t_assert(
+                child_id > 0
+                and page.locator(f'.rm-card[data-id="{child_id}"] .rm-badge').count() == 0,
+                f"+ Add task footer creates regular task T{child_id} without ROADMAP badge",
+            )
+
+            # Set Parent modal: test Show All button, search for epic_id, attach child_id -> epic_id, then detach back to Top level
+            page.locator(f'.rm-card[data-id="{child_id}"]').click(button="right")
+            page.locator("#rm-menu button", has_text="Set parent").click()
+            page.wait_for_selector(".rm-parent-more", timeout=4000)
+            before_more = page.locator(".rm-parent-opt").count()
+            page.locator(".rm-parent-more").click()
+            page.wait_for_timeout(120)
+            after_more = page.locator(".rm-parent-opt").count()
+            t_assert(
+                after_more > before_more and after_more > 80,
+                f"Set Parent 'click to show all' expands full task list ({before_more} -> {after_more})",
+            )
+            page.locator('.rm-modal input[type="search"]').fill(f"T{epic_id}")
+            page.wait_for_timeout(100)
+            page.locator(".rm-parent-opt", has_text=f"T{epic_id}").first.click()
+            with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as sp_resp:
+                page.locator('.rm-modal button[type="submit"]').click()
+            page.wait_for_timeout(250)
+            t_assert(
+                sp_resp.value.status == 200
+                and page.locator(f'.rm-nest[data-fold="task:{epic_id}"] .rm-card[data-id="{child_id}"]').count() == 1,
+                f"Set Parent attaches T{child_id} under roadmap T{epic_id}",
+            )
+
+            # Mark as Roadmap context menu action on child_id
+            with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as mr_resp:
+                page.locator(f'.rm-card[data-id="{child_id}"]').click(button="right")
+                page.locator("#rm-menu button", has_text="Mark as Roadmap").click()
+            page.wait_for_timeout(250)
+            t_assert(
+                mr_resp.value.status == 200
+                and page.locator(f'.rm-card[data-id="{child_id}"] .rm-badge').count() == 1,
+                f"Mark as Roadmap promotes T{child_id} and renders ROADMAP badge",
+            )
+
+            # Workboard Drag-and-Drop to open column space (REL (2.140)) detaches parentId=0 and moves release!
+            with page.expect_response(lambda r: f"/roadmap/board/api/{wb_id}/" in r.url and r.request.method == "POST") as wb_drag:
+                page.evaluate(
+                    """(cid) => {
+                    const src = document.querySelector('.rm-card[data-id="' + cid + '"]');
+                    const col140 = document.querySelector('.rm-col[data-release="REL (2.140)"]');
+                    const stack = col140.querySelector('.rm-cards');
+                    const sr = stack.getBoundingClientRect();
+                    const dt = new DataTransfer();
+                    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 500, clientY: 200 }));
+                    stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 15, clientY: sr.bottom - 5 }));
+                    stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+                }""",
+                    str(child_id),
+                )
+            page.wait_for_timeout(250)
+            drag_graph_tasks = wb_drag.value.json().get("graph", {}).get("tasks") or []
+            dragged_rec = next((t for t in drag_graph_tasks if int(t["id"]) == child_id), None)
+            t_assert(
+                wb_drag.value.status == 200
+                and dragged_rec is not None
+                and dragged_rec.get("releases") == ["REL (2.140)"]
+                and dragged_rec.get("parentIds") == [],
+                f"Workboard drag to REL (2.140) open space moves T{child_id} and detaches in-board parent cleanly (got {dragged_rec})",
+            )
+        finally:
+            destroy_temp_tasks(temp_wb_ids)
+
+        page.screenshot(path=str(SHOTS_DIR / "live-workboard.png"))
+
     ctx.close()
 
 

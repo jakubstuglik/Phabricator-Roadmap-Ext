@@ -2,16 +2,21 @@
 (function () {
   "use strict";
 
-  if (window.__phabRoadmapExtLoaded) {
+  var SCRIPT_TOKEN = "wb-v2:" + (chrome.runtime && chrome.runtime.id ? chrome.runtime.id : "");
+  if (window.__phabRoadmapExtToken === SCRIPT_TOKEN) {
     return;
   }
+  window.__phabRoadmapExtToken = SCRIPT_TOKEN;
   window.__phabRoadmapExtLoaded = true;
 
-  var match = window.location.pathname.match(/^\/T([1-9]\d*)(?:\/|$)/);
-  if (!match) {
+  var taskMatch = window.location.pathname.match(/^\/T([1-9]\d*)(?:\/|$)/);
+  var boardMatch = window.location.pathname.match(/^\/project\/board\/([1-9]\d*)(?:\/|$)/);
+  if (!taskMatch && !boardMatch) {
     return;
   }
-  var PAGE_TASK_ID = parseInt(match[1], 10);
+  var PAGE_TASK_ID = taskMatch ? parseInt(taskMatch[1], 10) : 0;
+  var PAGE_BOARD_ID = boardMatch ? parseInt(boardMatch[1], 10) : 0;
+  var IS_WORKBOARD = PAGE_BOARD_ID > 0;
   var EXT_ORIGIN = chrome.runtime.getURL("").replace(/\/+$/, "");
 
   var state = {
@@ -21,6 +26,7 @@
     triggerNode: null,
     active: false,
     frame: null,
+    boardBtn: null,
     styleEl: null,
     timelineFolded: false
   };
@@ -105,6 +111,13 @@
     }
     var css = ""
       + "body.rm-chrome-active .phui-object-box:has(table.object-graph-table){display:none !important}"
+      + "body.rm-chrome-workboard-active{overflow:hidden !important}"
+      + ".rm-chrome-wb-btn{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;margin:2px 8px 2px 0;"
+      + "border:1px solid #163d6b;border-radius:5px;background:#1d4e89;color:#fff;"
+      + "font-size:12px;font-weight:700;cursor:pointer;line-height:1.4;text-decoration:none;vertical-align:middle;"
+      + "box-shadow:0 1px 2px rgba(15,23,42,.18)}"
+      + ".rm-chrome-wb-btn:hover{background:#163d6b;color:#fff}"
+      + ".rm-chrome-wb-btn.is-active{background:#fff;color:#1d4e89;border-color:#1d4e89}"
       + ".rm-history-hidden{display:none !important}"
       + ".rm-history-shell{margin:6px 0}"
       + ".rm-history-toggle{display:inline-flex;align-items:center;gap:6px;margin-left:52px;padding:5px 11px;"
@@ -447,10 +460,102 @@
       shrinkFrame();
     } else if (data.type === "toggleFullscreen") {
       toggleHostFullscreen();
+    } else if (data.type === "closeWorkboardOverlay") {
+      if (IS_WORKBOARD) {
+        unmountRoadmap();
+        chrome.runtime.sendMessage({
+          type: "setBoardRender",
+          origin: window.location.origin,
+          boardId: PAGE_BOARD_ID,
+          enabled: false
+        });
+      }
     }
   });
 
+  function updateWorkboardButton() {
+    if (!state.boardBtn) {
+      return;
+    }
+    state.boardBtn.textContent = state.active ? "\u2190 Workboard" : "Roadmap View";
+    state.boardBtn.classList.toggle("is-active", state.active);
+  }
+
+  function injectWorkboardButton() {
+    if (!IS_WORKBOARD || state.boardBtn) {
+      return;
+    }
+    injectHostStyles();
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "rm-chrome-workboard-btn";
+    btn.className = "rm-chrome-wb-btn";
+    btn.textContent = "Roadmap View";
+    btn.addEventListener("click", function () {
+      var next = !state.active;
+      if (next) {
+        mountWorkboardRoadmap();
+      } else {
+        unmountRoadmap();
+      }
+      chrome.runtime.sendMessage({
+        type: "setBoardRender",
+        origin: window.location.origin,
+        boardId: PAGE_BOARD_ID,
+        enabled: next
+      });
+    });
+
+    var actions = document.querySelector(".phui-crumb-actions")
+      || document.querySelector(".phui-header-action-links")
+      || document.querySelector(".phui-crumbs-view");
+    if (actions) {
+      actions.insertBefore(btn, actions.firstChild);
+    } else {
+      btn.style.position = "fixed";
+      btn.style.right = "16px";
+      btn.style.top = "52px";
+      btn.style.zIndex = "10";
+      document.body.appendChild(btn);
+    }
+    state.boardBtn = btn;
+    updateWorkboardButton();
+  }
+
+  function mountWorkboardRoadmap() {
+    if (state.frame || !state.config || !IS_WORKBOARD) {
+      return;
+    }
+    var qs = new URLSearchParams();
+    qs.set("board", String(PAGE_BOARD_ID));
+    qs.set("origin", window.location.origin);
+
+    var menu = document.querySelector(".phabricator-main-menu");
+    var topOffset = menu ? Math.max(40, Math.round(menu.getBoundingClientRect().bottom)) : 44;
+
+    var frame = document.createElement("iframe");
+    frame.className = "roadmap-frame";
+    frame.setAttribute("data-rm-chrome-ext", "1");
+    frame.setAttribute("data-rm-workboard", "1");
+    frame.setAttribute("data-roadmap-own", "1");
+    frame.title = "Workboard Roadmap";
+    frame.allow = "fullscreen";
+    frame.style.cssText = "position:fixed;left:0;top:" + topOffset + "px;width:100vw;height:calc(100vh - " + topOffset + "px);border:0;background:#e4e7ee;z-index:9;";
+    frame.src = chrome.runtime.getURL("board.html") + "?" + qs.toString();
+
+    document.body.appendChild(frame);
+    state.frame = frame;
+    state.active = true;
+    injectHostStyles();
+    document.body.classList.add("rm-chrome-workboard-active");
+    updateWorkboardButton();
+  }
+
   function mountRoadmap() {
+    if (IS_WORKBOARD) {
+      mountWorkboardRoadmap();
+      return;
+    }
     if (state.frame || state.serverRendered || !state.config) {
       return;
     }
@@ -547,13 +652,18 @@
       state.triggerNode.removeAttribute("data-rm-trigger-hidden");
     }
     document.body.classList.remove("rm-chrome-active");
+    document.body.classList.remove("rm-chrome-workboard-active");
     unfoldTimelineIfFolded();
     state.active = false;
+    updateWorkboardButton();
   }
 
   function shouldAutoRender() {
     if (!state.config || state.serverRendered) {
       return false;
+    }
+    if (IS_WORKBOARD) {
+      return state.config.pinnedPref === true;
     }
     if (state.config.pinnedPref === true) {
       return true;
@@ -566,19 +676,25 @@
 
   function init() {
     state.serverRendered = hasServerRoadmapFrame();
-    var det = detectDescriptionTrigger();
-    state.trigger = det.trigger;
-    state.triggerNode = det.node;
+    if (!IS_WORKBOARD) {
+      var det = detectDescriptionTrigger();
+      state.trigger = det.trigger;
+      state.triggerNode = det.node;
+    }
 
     chrome.runtime.sendMessage({
       type: "getConfigForPage",
       url: window.location.href,
-      taskId: PAGE_TASK_ID
+      taskId: PAGE_TASK_ID,
+      boardId: PAGE_BOARD_ID
     }, function (resp) {
       if (chrome.runtime.lastError || !resp || !resp.matched) {
         return;
       }
       state.config = resp;
+      if (IS_WORKBOARD) {
+        injectWorkboardButton();
+      }
       if (shouldAutoRender()) {
         mountRoadmap();
       }
@@ -592,6 +708,8 @@
     if (msg.type === "getTabStatus") {
       sendResponse({
         taskId: PAGE_TASK_ID,
+        boardId: PAGE_BOARD_ID,
+        isWorkboard: IS_WORKBOARD,
         origin: window.location.origin,
         serverRendered: state.serverRendered,
         hasTrigger: !!state.trigger,

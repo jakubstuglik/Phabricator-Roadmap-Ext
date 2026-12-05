@@ -17,6 +17,7 @@
   var activeTabId = null;
   var activeOrigin = null;
   var activeTaskId = 0;
+  var activeBoardId = 0;
 
   btnOptions.addEventListener("click", function () {
     chrome.runtime.openOptionsPage();
@@ -56,12 +57,15 @@
     }
     activeTabId = tab.id;
     var taskMatch = tab.url.match(/\/T([1-9]\d*)(?:[/?#]|$)/);
+    var boardMatch = tab.url.match(/\/project\/board\/([1-9]\d*)(?:[/?#]|$)/);
     activeTaskId = taskMatch ? parseInt(taskMatch[1], 10) : 0;
+    activeBoardId = boardMatch ? parseInt(boardMatch[1], 10) : 0;
 
     var cfg = await sendBg({
       type: "getConfigForPage",
       url: tab.url,
-      taskId: activeTaskId
+      taskId: activeTaskId,
+      boardId: activeBoardId
     });
 
     if (!cfg || !cfg.matched) {
@@ -73,7 +77,7 @@
     activeOrigin = cfg.origin;
     profilePill.textContent = cfg.profileName;
 
-    if (!activeTaskId) {
+    if (!activeTaskId && !activeBoardId) {
       notTaskEl.hidden = false;
       return;
     }
@@ -86,7 +90,8 @@
 
     controlsEl.hidden = false;
     btnRefresh.hidden = false;
-    taskHeading.textContent = "T" + activeTaskId;
+    var isWorkboard = activeBoardId > 0;
+    taskHeading.textContent = isWorkboard ? ("Workboard #" + activeBoardId) : ("T" + activeTaskId);
 
     var isRendered = false;
     if (tabStatus) {
@@ -95,7 +100,9 @@
       isRendered = !!cfg.pinnedPref;
     }
     toggleRender.checked = isRendered;
-    taskSub.textContent = isRendered ? "Roadmap active on this task" : "Render roadmap inline";
+    taskSub.textContent = isRendered
+      ? (isWorkboard ? "Workboard roadmap active" : "Roadmap active on this task")
+      : (isWorkboard ? "Switch workboard to roadmap view" : "Render roadmap inline");
 
     // Populate release pattern override options from matched profile
     var patterns = cfg.patterns || [];
@@ -111,30 +118,53 @@
 
     toggleRender.addEventListener("change", async function () {
       var enabled = toggleRender.checked;
-      taskSub.textContent = enabled ? "Roadmap active on this task" : "Render roadmap inline";
-      await sendBg({
-        type: "setTaskRender",
-        origin: activeOrigin,
-        taskId: activeTaskId,
-        enabled: enabled,
-        tabId: activeTabId
-      });
+      taskSub.textContent = enabled
+        ? (isWorkboard ? "Workboard roadmap active" : "Roadmap active on this task")
+        : (isWorkboard ? "Switch workboard to roadmap view" : "Render roadmap inline");
+      if (isWorkboard) {
+        await sendBg({
+          type: "setBoardRender",
+          origin: activeOrigin,
+          boardId: activeBoardId,
+          enabled: enabled,
+          tabId: activeTabId
+        });
+      } else {
+        await sendBg({
+          type: "setTaskRender",
+          origin: activeOrigin,
+          taskId: activeTaskId,
+          enabled: enabled,
+          tabId: activeTabId
+        });
+      }
     });
 
     patternSelect.addEventListener("change", async function () {
-      await sendBg({
-        type: "setTaskPattern",
-        origin: activeOrigin,
-        taskId: activeTaskId,
-        pattern: patternSelect.value || "",
-        tabId: activeTabId
-      });
+      if (isWorkboard) {
+        await sendBg({
+          type: "setBoardPattern",
+          origin: activeOrigin,
+          boardId: activeBoardId,
+          pattern: patternSelect.value || "",
+          tabId: activeTabId
+        });
+      } else {
+        await sendBg({
+          type: "setTaskPattern",
+          origin: activeOrigin,
+          taskId: activeTaskId,
+          pattern: patternSelect.value || "",
+          tabId: activeTabId
+        });
+      }
     });
 
     btnRefresh.addEventListener("click", function () {
       chrome.tabs.sendMessage(activeTabId, {
         type: "refreshBoard",
         taskId: activeTaskId,
+        boardId: activeBoardId,
         overridePattern: patternSelect.value || null
       });
     });
