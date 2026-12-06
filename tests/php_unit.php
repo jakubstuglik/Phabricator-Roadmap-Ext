@@ -114,6 +114,12 @@ t_eq(roadmap_release_prefix('REL (2.#)'), 'REL (2.', 'glob prefix preserves spac
 $p_paren = roadmap_parse_trigger_line('RoadmapPhabricatorRender releases:"REL (2.#)"');
 t_assert(is_array($p_paren) && $p_paren['pattern'] === 'REL (2.#)', 'quoted trigger line parses parenthesized release pattern');
 
+// 1d. Roadmap tag pattern parsing & case-insensitive glob matching
+t_eq(roadmap_parse_tag_patterns("Roadmap, Epic\nMilestone-*, roadmap"), array('Roadmap', 'Epic', 'Milestone-*'), 'roadmap tag patterns split comma/newline and deduplicate case-insensitively');
+t_eq(roadmap_is_roadmap_tag('roadmap', 'Roadmap, Epic'), true, 'roadmap tag match is case-insensitive');
+t_eq(roadmap_is_roadmap_tag('Milestone-Q2', 'Roadmap, Milestone-*'), true, 'roadmap tag glob wildcard matches Milestone-Q2');
+t_eq(roadmap_is_roadmap_tag('Bug', 'Roadmap, Epic'), false, 'non-matching tag returns false');
+
 // 2. Code fence ignoring in roadmap_has_trigger / pattern / days extraction
 $doc_with_fence = "How to embed:\n\n```\nRoadmapPhabricatorRender releases:Fake-* days:fake.field\n```\n\nNormal text.";
 t_eq(roadmap_has_trigger($doc_with_fence), false, 'trigger inside fenced code block must be ignored');

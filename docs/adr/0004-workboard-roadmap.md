@@ -39,7 +39,7 @@ Single-task roadmaps (`RoadmapPhabricatorRender`) work well for an individual ep
      - **2-click inline `Assign to…`** (clicking any card's owner badge or choosing `Assign to…` in the task context menu).
      - **2-click inline `Set column`** (clicking any workboard card's column badge or choosing `Set column` in the context menu).
      - **Searchable `Set parent…` picker** (attaches a task to any roadmap/task on the board or detaches to top level with `parentId = 0`, always preserving external parents outside the board).
-     - **`Mark as Roadmap`** (appends `RoadmapPhabricatorRender` with the active release pattern to the task description) and **`+ New Roadmap`** modal to create new roadmap epics directly on the workboard.
+     - **`Mark as Roadmap`** (appends `RoadmapPhabricatorRender` with the active release pattern to the task description) and **`+ New Roadmap`** modal to create new roadmap epics directly on the workboard. Additionally, tasks are automatically marked `hasRoadmap = true` when pinned ON in Chrome extension storage (`taskRender`) or when carrying any configured **Roadmap Tag** (`roadmapTags` per Chrome profile / `roadmap.roadmap-tags` site-wide PHP config, case-insensitive exact or `*`/`#`/`?` wildcard match).
 
 ## Consequences
 

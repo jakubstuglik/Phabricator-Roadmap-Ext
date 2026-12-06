@@ -130,9 +130,11 @@ final class RoadmapGraph {
     }
 
     $days_label = null;
+    $roadmap_tags = self::roadmapTagPatterns();
     $records = array();
     foreach ($tasks as $phid => $task) {
       $releases = array();
+      $has_roadmap_tag = false;
       foreach ($task->getProjectPHIDs() as $project_phid) {
         if (empty($project_names[$project_phid])) {
           continue;
@@ -140,6 +142,9 @@ final class RoadmapGraph {
         $name = $project_names[$project_phid];
         if (roadmap_is_release_name($name, $pattern)) {
           $releases[] = $name;
+        }
+        if ($roadmap_tags && roadmap_is_roadmap_tag($name, $roadmap_tags)) {
+          $has_roadmap_tag = true;
         }
       }
       sort($releases, SORT_NATURAL);
@@ -179,7 +184,7 @@ final class RoadmapGraph {
         'dueEpoch' => $due,
         'dateModified' => $task->getDateModified() ? (int)$task->getDateModified() : null,
         'fibonacci' => $custom['fibonacci'],
-        'hasRoadmap' => roadmap_has_trigger($description),
+        'hasRoadmap' => roadmap_has_trigger($description) || $has_roadmap_tag,
         'releases' => $releases,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,
@@ -1106,6 +1111,15 @@ final class RoadmapGraph {
       ->withNames(array((string)$name))
       ->executeOne();
     return $project ? $project->getPHID() : null;
+  }
+
+  public static function roadmapTagPatterns() {
+    self::triggerLib();
+    $configured = PhabricatorEnv::getEnvConfigIfExists('roadmap.roadmap-tags');
+    if (is_string($configured) && trim($configured) !== '') {
+      return roadmap_parse_tag_patterns($configured);
+    }
+    return array();
   }
 
   public static function triggerLib() {

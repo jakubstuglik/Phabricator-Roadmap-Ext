@@ -72,6 +72,22 @@ importScripts("conduit_graph.js");
     return origin + "#B" + Number(boardId);
   }
 
+  function pinnedTaskIdsForOrigin(taskRenderMap, origin) {
+    var out = {};
+    var prefix = origin + "#T";
+    var keys = Object.keys(taskRenderMap || {});
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (taskRenderMap[k] === true && k.indexOf(prefix) === 0) {
+        var idStr = k.slice(prefix.length);
+        if (/^[1-9]\d*$/.test(idStr)) {
+          out[idStr] = true;
+        }
+      }
+    }
+    return out;
+  }
+
   function matchPatternForUrl(urlStr) {
     try {
       var u = new URL(String(urlStr || "").trim());
@@ -201,6 +217,7 @@ importScripts("conduit_graph.js");
         overridePattern = store.taskPattern[key] || null;
       }
       var patterns = RoadmapConduitGraph.parsePatternList(profile.patterns);
+      var roadmapTags = RoadmapConduitGraph.parseTagPatternList(profile.roadmapTags);
       return {
         matched: true,
         profileId: profile.id || origin,
@@ -210,6 +227,7 @@ importScripts("conduit_graph.js");
         autoRender: profile.autoRender !== false,
         foldTimeline: profile.foldTimeline !== false,
         patterns: patterns,
+        roadmapTags: roadmapTags,
         pinnedPref: pinnedPref,
         overridePattern: overridePattern
       };
@@ -279,7 +297,8 @@ importScripts("conduit_graph.js");
         throw new Error("No Conduit API token configured for " + msg.origin);
       }
       var baseB3 = normalizeBaseUrl(pb3.baseUrl);
-      var keyB3 = boardStorageKey(normalizeOrigin(pb3.baseUrl), msg.boardId);
+      var origB3 = normalizeOrigin(pb3.baseUrl);
+      var keyB3 = boardStorageKey(origB3, msg.boardId);
       var overridePatB3 = msg.overridePattern !== undefined
         ? msg.overridePattern
         : (sb3.boardPattern[keyB3] || null);
@@ -289,6 +308,8 @@ importScripts("conduit_graph.js");
         patterns: pb3.patterns,
         overridePattern: overridePatB3 || null,
         daysField: pb3.daysField || null,
+        pinnedTaskIds: pinnedTaskIdsForOrigin(sb3.taskRender, origB3),
+        roadmapTags: pb3.roadmapTags || [],
         closedReleases: Array.isArray(msg.closedReleases) ? msg.closedReleases : [],
         closedColumns: Array.isArray(msg.closedColumns) ? msg.closedColumns : []
       });
@@ -307,7 +328,8 @@ importScripts("conduit_graph.js");
         throw new Error("No Conduit API token configured for " + msg.origin);
       }
       var baseB4 = normalizeBaseUrl(pb4.baseUrl);
-      var keyB4 = boardStorageKey(normalizeOrigin(pb4.baseUrl), msg.boardId);
+      var origB4 = normalizeOrigin(pb4.baseUrl);
+      var keyB4 = boardStorageKey(origB4, msg.boardId);
       if (msg.payload && msg.payload.action === "reload" && msg.payload.pattern !== undefined) {
         var nextPat = String(msg.payload.pattern || "").trim();
         if (nextPat) {
@@ -323,7 +345,9 @@ importScripts("conduit_graph.js");
         baseUrl: baseB4,
         patterns: pb4.patterns,
         overridePattern: overridePatB4 || null,
-        daysField: pb4.daysField || null
+        daysField: pb4.daysField || null,
+        pinnedTaskIds: pinnedTaskIdsForOrigin(sb4.taskRender, origB4),
+        roadmapTags: pb4.roadmapTags || []
       });
       return {
         ok: true,
@@ -391,7 +415,8 @@ importScripts("conduit_graph.js");
         throw new Error("No Conduit API token configured for " + msg.origin);
       }
       var base3 = normalizeBaseUrl(p3.baseUrl);
-      var key3 = taskStorageKey(normalizeOrigin(p3.baseUrl), msg.taskId);
+      var orig3 = normalizeOrigin(p3.baseUrl);
+      var key3 = taskStorageKey(orig3, msg.taskId);
       var overridePat = msg.overridePattern !== undefined
         ? msg.overridePattern
         : (s3.taskPattern[key3] || null);
@@ -400,7 +425,9 @@ importScripts("conduit_graph.js");
         baseUrl: base3,
         patterns: p3.patterns,
         overridePattern: overridePat || msg.triggerPattern || null,
-        daysField: msg.triggerDays || p3.daysField || null
+        daysField: msg.triggerDays || p3.daysField || null,
+        pinnedTaskIds: pinnedTaskIdsForOrigin(s3.taskRender, orig3),
+        roadmapTags: p3.roadmapTags || []
       });
       return {
         ok: true,
@@ -417,14 +444,17 @@ importScripts("conduit_graph.js");
         throw new Error("No Conduit API token configured for " + msg.origin);
       }
       var base4 = normalizeBaseUrl(p4.baseUrl);
-      var key4 = taskStorageKey(normalizeOrigin(p4.baseUrl), msg.rootId);
+      var orig4 = normalizeOrigin(p4.baseUrl);
+      var key4 = taskStorageKey(orig4, msg.rootId);
       var overridePat4 = s4.taskPattern[key4] || null;
       var call4 = RoadmapConduitGraph.makeConduitClient(base4, p4.token);
       var res = await RoadmapConduitGraph.applyMutation(call4, Number(msg.rootId), msg.payload, {
         baseUrl: base4,
         patterns: p4.patterns,
         overridePattern: overridePat4 || msg.triggerPattern || null,
-        daysField: msg.triggerDays || p4.daysField || null
+        daysField: msg.triggerDays || p4.daysField || null,
+        pinnedTaskIds: pinnedTaskIdsForOrigin(s4.taskRender, orig4),
+        roadmapTags: p4.roadmapTags || []
       });
       return {
         ok: true,

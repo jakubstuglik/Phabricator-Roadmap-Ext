@@ -48,6 +48,17 @@ final class RoadmapConfigOptions
             "Leave empty to auto-detect the custom field whose key or name contains ".
             "`fibonacci`."))
         ->addExample('roadmap.fibonacci', pht('Use the roadmap.fibonacci custom field')),
+      $this->newOption('roadmap.roadmap-tags', 'string', '')
+        ->setLocked(false)
+        ->setSummary(pht('Optional project tags that mark tasks with the ROADMAP badge.'))
+        ->setDescription(
+          pht(
+            "Comma-separated list of Phabricator project tag names or globs ".
+            "(case-insensitive; supports `*`, `#`, `?`) that also mark tasks as ".
+            "roadmaps on boards even without a `RoadmapPhabricatorRender` line in ".
+            "the task description."))
+        ->addExample('Roadmap, Epic', pht('Mark tasks tagged Roadmap or Epic as roadmaps'))
+        ->addExample('Epic-*, Milestone-*', pht('Match tag groups using wildcards')),
     );
   }
 

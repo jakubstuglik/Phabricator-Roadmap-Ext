@@ -237,13 +237,21 @@
             </div>
           </div>
           <div class="field full">
+            <label for="f-roadmap-tags">Roadmap Tags (optional)</label>
+            <input type="text" id="f-roadmap-tags" placeholder="e.g. Roadmap, Epic, Milestone-*">
+            <div class="hint">
+              Comma-separated Phabricator project tags (supports <code>*</code>, <code>#</code>, <code>?</code> wildcards, case-insensitive).
+              Tasks with any matching tag — or pinned ON via the toolbar popup — automatically receive the <strong>ROADMAP</strong> badge and auto-render when opened.
+            </div>
+          </div>
+          <div class="field full">
             <label for="f-days">Custom Days Field (optional)</label>
             <input type="text" id="f-days" placeholder="Auto-detect (e.g. roadmap.fibonacci)">
             <div class="hint">Leave blank to auto-detect any custom field containing "fibonacci".</div>
           </div>
         </div>
         <div class="checks">
-          <label><input type="checkbox" id="f-auto" checked> Auto-render when task description contains <code>RoadmapPhabricatorRender</code></label>
+          <label><input type="checkbox" id="f-auto" checked> Auto-render when task description contains <code>RoadmapPhabricatorRender</code> or matches a Roadmap Tag</label>
           <label><input type="checkbox" id="f-fold" checked> Hide stock Related Objects task graph &amp; fold non-comment timeline history</label>
         </div>
         <div class="btn-row">

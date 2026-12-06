@@ -291,6 +291,7 @@ final class RoadmapWorkboardGraph {
 
     // 6. Build task records
     $days_field = RoadmapGraph::daysFieldFor($viewer, 0, $days_override);
+    $roadmap_tags = RoadmapGraph::roadmapTagPatterns();
     $days_label = null;
     $records = array();
     $open_rels = array();
@@ -299,6 +300,7 @@ final class RoadmapWorkboardGraph {
     foreach ($tasks as $phid => $task) {
       $rels = array();
       $tags = array();
+      $has_roadmap_tag = false;
       foreach ($task->getProjectPHIDs() as $pphid) {
         if ($pphid === $project->getPHID()) {
           continue;
@@ -317,6 +319,9 @@ final class RoadmapWorkboardGraph {
         } else {
           $tags[] = $pname;
           $all_tags_set[$pname] = true;
+        }
+        if ($roadmap_tags && roadmap_is_roadmap_tag($pname, $roadmap_tags)) {
+          $has_roadmap_tag = true;
         }
       }
       sort($rels, SORT_NATURAL);
@@ -369,7 +374,7 @@ final class RoadmapWorkboardGraph {
         'dueEpoch' => $due,
         'dateModified' => $task->getDateModified() ? (int)$task->getDateModified() : null,
         'fibonacci' => $custom['fibonacci'],
-        'hasRoadmap' => roadmap_has_trigger((string)$task->getDescription()),
+        'hasRoadmap' => roadmap_has_trigger((string)$task->getDescription()) || $has_roadmap_tag,
         'releases' => $rels,
         'tags' => $tags,
         'columnPHID' => $col_rec ? $col_rec['phid'] : null,

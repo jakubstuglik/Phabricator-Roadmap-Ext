@@ -10,6 +10,7 @@
   var urlEl = document.getElementById("f-url");
   var tokenEl = document.getElementById("f-token");
   var patternsEl = document.getElementById("f-patterns");
+  var roadmapTagsEl = document.getElementById("f-roadmap-tags");
   var daysEl = document.getElementById("f-days");
   var autoEl = document.getElementById("f-auto");
   var foldEl = document.getElementById("f-fold");
@@ -50,6 +51,7 @@
     tokenEl.type = "password";
     btnShowToken.textContent = "Show";
     patternsEl.value = "Sprint-*";
+    roadmapTagsEl.value = "";
     daysEl.value = "";
     autoEl.checked = true;
     foldEl.checked = true;
@@ -65,6 +67,9 @@
     patternsEl.value = Array.isArray(profile.patterns)
       ? profile.patterns.join("\n")
       : (profile.patterns || "Sprint-*");
+    roadmapTagsEl.value = Array.isArray(profile.roadmapTags)
+      ? profile.roadmapTags.join(", ")
+      : (profile.roadmapTags || "");
     daysEl.value = profile.daysField || "";
     autoEl.checked = profile.autoRender !== false;
     foldEl.checked = profile.foldTimeline !== false;
@@ -113,6 +118,13 @@
           dchip.className = "chip";
           dchip.textContent = "days:" + prof.daysField;
           chips.appendChild(dchip);
+        }
+        var rmTags = RoadmapConduitGraph.parseTagPatternList(prof.roadmapTags);
+        if (rmTags.length) {
+          var rchip = document.createElement("span");
+          rchip.className = "chip";
+          rchip.textContent = "roadmap:" + rmTags.join(", ");
+          chips.appendChild(rchip);
         }
         meta.appendChild(chips);
         item.appendChild(meta);
@@ -190,6 +202,7 @@
     var rawUrl = urlEl.value.trim();
     var token = tokenEl.value.trim();
     var parsedPatterns = RoadmapConduitGraph.parsePatternList(patternsEl.value);
+    var parsedRoadmapTags = RoadmapConduitGraph.parseTagPatternList(roadmapTagsEl.value);
     var daysField = daysEl.value.trim();
 
     if (!name || !rawUrl || !token) {
@@ -223,6 +236,7 @@
       baseUrl: baseUrl,
       token: token,
       patterns: parsedPatterns,
+      roadmapTags: parsedRoadmapTags,
       daysField: daysField || "",
       autoRender: autoEl.checked,
       foldTimeline: foldEl.checked,

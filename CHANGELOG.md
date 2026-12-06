@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-06
+
+### Added
+- **Pinned-Task & Tag-Based `ROADMAP` Detection (Chrome Extension + Phabricator Server Extension):**
+  - In the Chrome extension, tasks pinned ON via the toolbar popup (**Render roadmap** switch in `chrome.storage.local`) now automatically receive the blue highlight and **`ROADMAP`** badge on workboards and parent roadmaps — even without writing `RoadmapPhabricatorRender` into the task description.
+  - Added optional **Roadmap Tags** configuration to both runtimes: **Roadmap Tags** field per profile in Chrome extension Settings (`options.html`, e.g. `Roadmap, Epic, Milestone-*` — also auto-renders matching tasks when opened) and site-wide `roadmap.roadmap-tags` in Phabricator Config (`RoadmapConfigOptions`). Supports case-insensitive exact names and `*`/`#`/`?` wildcards.
+
 ## [1.4.0] - 2026-12-05
 
 ### Added

@@ -529,6 +529,74 @@ async function run() {
     assert.deepStrictEqual(edits[3].transactions, [{ type: "parents.set", value: ["PHID-TASK-EXT"] }]);
   });
 
+  await test("pinnedTaskIds and roadmapTags mark tasks with hasRoadmap=true in task & workboard graphs", async function () {
+    assert.deepStrictEqual(cg.parseTagPatternList("Roadmap, Epic\nMilestone-*, roadmap"), ["Roadmap", "Epic", "Milestone-*"]);
+    assert.strictEqual(cg.matchesRoadmapTag("epic", ["Roadmap", "Epic"]), true);
+    assert.strictEqual(cg.matchesRoadmapTag("Milestone-Q3", "Roadmap, Milestone-*"), true);
+    assert.strictEqual(cg.matchesRoadmapTag("Bug", "Roadmap, Epic"), false);
+
+    var mockCall = async function (method, params) {
+      if (method === "project.search" && params.constraints && params.constraints.ids) {
+        return { data: [{ id: 10, phid: "PHID-PROJ-WB", fields: { name: "Core Workflow" } }], cursor: { after: null } };
+      }
+      if (method === "project.column.search") {
+        return { data: [{ id: 1, phid: "PHID-PCOL-1", fields: { name: "Sprint", isHidden: false } }], cursor: { after: null } };
+      }
+      if (method === "maniphest.search") {
+        if (params.constraints && params.constraints.statuses) {
+          return { data: [], cursor: { after: null } };
+        }
+        return {
+          data: [
+            {
+              id: 201, phid: "PHID-TASK-201",
+              fields: { name: "Pinned Task", status: { value: "open", name: "Open" }, priority: { value: 50, name: "Normal" }, description: { raw: "" } },
+              attachments: { projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-REL1"] }, columns: {} }
+            },
+            {
+              id: 202, phid: "PHID-TASK-202",
+              fields: { name: "Tag Roadmap Task", status: { value: "open", name: "Open" }, priority: { value: 50, name: "Normal" }, description: { raw: "" } },
+              attachments: { projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-REL1", "PHID-PROJ-EPIC"] }, columns: {} }
+            },
+            {
+              id: 203, phid: "PHID-TASK-203",
+              fields: { name: "Plain Task", status: { value: "open", name: "Open" }, priority: { value: 50, name: "Normal" }, description: { raw: "" } },
+              attachments: { projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-REL1"] }, columns: {} }
+            }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "edge.search") { return { data: [] }; }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-WB": { phid: "PHID-PROJ-WB", name: "Core Workflow" },
+            "PHID-PROJ-REL1": { phid: "PHID-PROJ-REL1", name: "REL (2.120)" },
+            "PHID-PROJ-EPIC": { phid: "PHID-PROJ-EPIC", name: "Epic-Core" }
+          }
+        };
+      }
+      if (method === "project.search") {
+        return { data: [{ phid: "PHID-PROJ-REL1", fields: { name: "REL (2.120)" } }], cursor: { after: null } };
+      }
+      if (method === "user.search") { return { data: [], cursor: { after: null } }; }
+      return {};
+    };
+
+    var wg = await cg.loadWorkboardGraph(mockCall, 10, {
+      baseUrl: "https://phab.example",
+      pinnedTaskIds: { "201": true },
+      roadmapTags: ["Roadmap", "Epic-*"]
+    });
+    var t201 = wg.tasks.find(function (t) { return t.id === 201; });
+    var t202 = wg.tasks.find(function (t) { return t.id === 202; });
+    var t203 = wg.tasks.find(function (t) { return t.id === 203; });
+    assert.strictEqual(t201.hasRoadmap, true);
+    assert.strictEqual(t202.hasRoadmap, true);
+    assert.strictEqual(t203.hasRoadmap, false);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }

@@ -658,6 +658,54 @@
     updateWorkboardButton();
   }
 
+  function matchesTagPatternSimple(tagName, patterns) {
+    var name = String(tagName || "").trim();
+    if (!name || !Array.isArray(patterns) || !patterns.length) {
+      return false;
+    }
+    for (var i = 0; i < patterns.length; i++) {
+      var pat = String(patterns[i] || "").trim();
+      if (!pat) {
+        continue;
+      }
+      var reBody = "";
+      for (var j = 0; j < pat.length; j++) {
+        var ch = pat.charAt(j);
+        if (ch === "*") {
+          reBody += ".+";
+        } else if (ch === "#") {
+          reBody += "\\d+";
+        } else if (ch === "?") {
+          reBody += ".";
+        } else {
+          reBody += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+        }
+      }
+      try {
+        if (new RegExp("^" + reBody + "$", "i").test(name)) {
+          return true;
+        }
+      } catch (err) {
+        // Ignore invalid pattern.
+      }
+    }
+    return false;
+  }
+
+  function hasMatchingRoadmapTagOnPage(patterns) {
+    if (!Array.isArray(patterns) || !patterns.length) {
+      return false;
+    }
+    var tags = document.querySelectorAll(".phui-property-list-section .phui-tag-view");
+    for (var i = 0; i < tags.length; i++) {
+      var txt = (tags[i].textContent || "").trim();
+      if (txt && matchesTagPatternSimple(txt, patterns)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function shouldAutoRender() {
     if (!state.config || state.serverRendered) {
       return false;
@@ -671,7 +719,7 @@
     if (state.config.pinnedPref === false) {
       return false;
     }
-    return !!(state.trigger && state.config.autoRender);
+    return !!((state.trigger || hasMatchingRoadmapTagOnPage(state.config.roadmapTags)) && state.config.autoRender);
   }
 
   function init() {

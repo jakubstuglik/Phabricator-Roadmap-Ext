@@ -457,6 +457,50 @@ def main():
                         wb_frame.locator(".rm-quick-pop .rm-quick-item", has_text=ce_orig_col).first.click()
                         page.wait_for_timeout(1000)
 
+                        # 12b. Pinned task in chrome.storage.local (taskRender) AND configured roadmapTags both grant ROADMAP badge on workboard!
+                        plain_wb_card = wb_frame.locator('.rm-col[data-release="REL (2.120)"] .rm-card:not(.rm-roadmap)').first
+                        plain_wb_id = int(plain_wb_card.get_attribute("data-id"))
+                        sws[0].evaluate(
+                            """async ({ origin, taskId }) => {
+                                const store = await chrome.storage.local.get({ taskRender: {}, profiles: [] });
+                                store.taskRender[origin + '#T' + taskId] = true;
+                                if (store.profiles[0]) {
+                                    store.profiles[0].roadmapTags = ['Client-North'];
+                                }
+                                await chrome.storage.local.set({ taskRender: store.taskRender, profiles: store.profiles });
+                            }""",
+                            {"origin": PHAB_URL, "taskId": plain_wb_id},
+                        )
+                        # Trigger refresh on active workboard tab
+                        sws[0].evaluate(
+                            """async ({ origin, boardId }) => {
+                                const tabs = await chrome.tabs.query({ url: origin + '/project/board/' + boardId + '*' });
+                                if (tabs[0]) {
+                                    await chrome.tabs.sendMessage(tabs[0].id, { type: 'refreshBoard', boardId });
+                                }
+                            }""",
+                            {"origin": PHAB_URL, "boardId": wb_id},
+                        )
+                        wb_frame.locator(f'.rm-card[data-id="{plain_wb_id}"] .rm-badge').wait_for(timeout=8000)
+                        pinned_has_badge = wb_frame.locator(f'.rm-card[data-id="{plain_wb_id}"] .rm-badge').count() == 1
+                        tag_roadmap_count = wb_frame.locator('.rm-card.rm-roadmap').count()
+                        t_assert(
+                            pinned_has_badge and tag_roadmap_count >= 15,
+                            f"Pinned Chrome task T{plain_wb_id} and roadmapTags='Client-North' both receive ROADMAP badge on workboard (pinned={pinned_has_badge}, totalRoadmaps={tag_roadmap_count})",
+                        )
+                        # Clean up test pin & roadmapTags
+                        sws[0].evaluate(
+                            """async ({ origin, taskId }) => {
+                                const store = await chrome.storage.local.get({ taskRender: {}, profiles: [] });
+                                delete store.taskRender[origin + '#T' + taskId];
+                                if (store.profiles[0]) {
+                                    store.profiles[0].roadmapTags = [];
+                                }
+                                await chrome.storage.local.set({ taskRender: store.taskRender, profiles: store.profiles });
+                            }""",
+                            {"origin": PHAB_URL, "taskId": plain_wb_id},
+                        )
+
                         # Clicking <- Workboard inside the iframe closes the overlay cleanly
                         wb_frame.locator(".rm-back-wb").click()
                         page.wait_for_timeout(350)

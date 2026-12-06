@@ -475,3 +475,52 @@ function roadmap_is_release_name($name, $pattern = null) {
   }
   return $matched;
 }
+
+function roadmap_parse_tag_patterns($raw) {
+  if (is_array($raw)) {
+    $parts = $raw;
+  } else {
+    $parts = preg_split('/[\r\n,]+/', (string)$raw);
+  }
+  $out = array();
+  $seen = array();
+  foreach ($parts as $part) {
+    $trimmed = trim((string)$part);
+    if ($trimmed === '' || strlen($trimmed) > 200) {
+      continue;
+    }
+    if (preg_match('/[\x00-\x1f\x7f]/', $trimmed)) {
+      continue;
+    }
+    $key = strtolower($trimmed);
+    if (!isset($seen[$key])) {
+      $seen[$key] = true;
+      $out[] = $trimmed;
+    }
+  }
+  return $out;
+}
+
+function roadmap_is_roadmap_tag($name, $patterns) {
+  $name = trim((string)$name);
+  if ($name === '') {
+    return false;
+  }
+  $list = roadmap_parse_tag_patterns($patterns);
+  if (!$list) {
+    return false;
+  }
+  foreach ($list as $pat) {
+    if (roadmap_is_regex_pattern($pat)) {
+      if (roadmap_release_regex_ok($pat) && @preg_match($pat, $name) === 1) {
+        return true;
+      }
+      continue;
+    }
+    $regex = '/^'.roadmap_compile_glob_part($pat).'$/i';
+    if (@preg_match($regex, $name) === 1) {
+      return true;
+    }
+  }
+  return false;
+}

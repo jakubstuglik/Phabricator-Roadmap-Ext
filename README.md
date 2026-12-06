@@ -212,10 +212,11 @@ If you cannot install the PHP extension on your company Phabricator server, use 
      - **Profile Name** and **Base URL** (e.g. `https://phab.company.com`)
      - **Conduit API Token** (stored locally in Chrome extension storage; click **Test connection** to verify `Connected as @youruser`)
      - **Release Tag Patterns** (one per line, e.g. `2.#`, `Sprint-*`, `2.100,2.120,2.140` — the extension automatically picks whichever pattern matches each task tree)
+     - Optional **Roadmap Tags** (comma-separated project tag names or globs, e.g. `Roadmap, Epic, Milestone-*` — tasks carrying any matching tag automatically get the **`ROADMAP`** badge on boards and auto-render when opened, without adding `RoadmapPhabricatorRender` to task descriptions)
      - Optional **Custom Days Field** (auto-detected if blank)
    - Click **Save Profile**.
 4. **Use on Maniphest tasks (`/T123`) and Project Workboards (`/project/board/<id>/`):**
-   - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** the trigger line, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline and remember that choice across reloads — without adding any trigger text to the task description.
+   - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` (or carrying any configured **Roadmap Tag**) render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** a trigger or roadmap tag, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline, remember that choice across reloads, and automatically mark that task with the **`ROADMAP`** badge on workboards and parent roadmaps — without adding any trigger text to the task description.
    - **Workboards (`/project/board/<id>/`):** Click the injected **`Roadmap View`** button in the workboard action bar (or flip the switch in the extension toolbar popup) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills, 2-click inline `Assign` & `Set column`, `Set parent…`, `Mark as Roadmap`, `+ New Roadmap`, and scoped `+ Closed` loading.
    - Every edit (drag-and-drop, `Shift + Drag`, inline `Assign`, `Set column`, `Set Fibonacci days`, `Create Task / Subtask / Roadmap`, `Enlarge`, `F11` fullscreen) writes straight to Phabricator via Conduit and refreshes live on `F5`.
 5. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
@@ -304,7 +305,7 @@ python tests/run.py
 Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
 
 ```powershell
-python scripts/package.py --version 1.4.0
+python scripts/package.py --version 1.4.1
 ```
 
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).

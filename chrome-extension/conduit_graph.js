@@ -299,6 +299,56 @@
     return out;
   }
 
+  function parseTagPatternList(raw) {
+    var items = Array.isArray(raw)
+      ? raw
+      : String(raw || "").split(/[\r\n,]+/);
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < items.length; i++) {
+      var trimmed = String(items[i] || "").trim();
+      if (!trimmed || trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+        continue;
+      }
+      var k = trimmed.toLowerCase();
+      if (!seen[k]) {
+        seen[k] = true;
+        out.push(trimmed);
+      }
+    }
+    return out;
+  }
+
+  function matchesRoadmapTag(tagName, patterns) {
+    var name = String(tagName || "").trim();
+    if (!name) {
+      return false;
+    }
+    var list = parseTagPatternList(patterns);
+    if (!list.length) {
+      return false;
+    }
+    for (var i = 0; i < list.length; i++) {
+      var pat = list[i];
+      if (isRegexPattern(pat)) {
+        var re = compileReleaseRegex(pat);
+        if (re && re.test(name)) {
+          return true;
+        }
+        continue;
+      }
+      try {
+        var globRe = new RegExp("^" + compileGlobPart(pat) + "$", "i");
+        if (globRe.test(name)) {
+          return true;
+        }
+      } catch (err) {
+        // Ignore invalid pattern.
+      }
+    }
+    return false;
+  }
+
   /**
    * Pick the best release pattern from a profile's configured list for a crawled task tree:
    * 1. Explicit override (e.g. popup selection or trigger line) wins.
@@ -754,15 +804,24 @@
     });
 
     // Build task records matching RoadmapGraph::load() / bin/roadmap.php shape
+    var pinnedIds = (opts.pinnedTaskIds && typeof opts.pinnedTaskIds === "object") ? opts.pinnedTaskIds : {};
+    var roadmapTags = parseTagPatternList(opts.roadmapTags);
     var records = [];
     Object.keys(tasks).forEach(function (phid) {
       var task = tasks[phid];
       var rels = [];
+      var hasRoadmapTag = false;
       var pPhids = task.projectPHIDs || [];
       for (var i = 0; i < pPhids.length; i++) {
         var nm = projects[pPhids[i]];
-        if (nm && isReleaseName(nm, effectivePattern)) {
+        if (!nm) {
+          continue;
+        }
+        if (isReleaseName(nm, effectivePattern)) {
           rels.push(nm);
+        }
+        if (roadmapTags.length && matchesRoadmapTag(nm, roadmapTags)) {
+          hasRoadmapTag = true;
         }
       }
       rels.sort(naturalCompare);
@@ -815,7 +874,11 @@
         dueEpoch: due,
         dateModified: (!isLocked && task.dateModified) ? Number(task.dateModified) : null,
         fibonacci: auxNumber(task.auxiliary, "fibonacci", daysField),
-        hasRoadmap: !isLocked && !!task.description && hasTrigger(task.description),
+        hasRoadmap: !isLocked && (
+          (!!task.description && hasTrigger(task.description))
+          || !!pinnedIds[String(Number(task.id))]
+          || hasRoadmapTag
+        ),
         releases: rels,
         subtaskIds: subIds,
         parentIds: parentIds,
@@ -1526,6 +1589,8 @@
     }
 
     // 8. Build task records
+    var wbPinnedIds = (options && options.pinnedTaskIds && typeof options.pinnedTaskIds === "object") ? options.pinnedTaskIds : {};
+    var wbRoadmapTags = parseTagPatternList(options && options.roadmapTags);
     var records = [];
     var daysConduitKey = "custom.roadmap.fibonacci";
     var openRelSet = {};
@@ -1537,6 +1602,7 @@
       var pPhids = (row.attachments && row.attachments.projects && row.attachments.projects.projectPHIDs) || [];
       var rels = [];
       var tags = [];
+      var hasRmTag = false;
       for (var i = 0; i < pPhids.length; i++) {
         if (pPhids[i] === projectPhid) { continue; }
         var pnm = projNames[pPhids[i]];
@@ -1549,6 +1615,9 @@
         } else {
           tags.push(pnm);
           allTagSet[pnm] = true;
+        }
+        if (wbRoadmapTags.length && matchesRoadmapTag(pnm, wbRoadmapTags)) {
+          hasRmTag = true;
         }
       }
       rels.sort(naturalCompare);
@@ -1611,7 +1680,7 @@
         dueEpoch: due,
         dateModified: f.dateModified ? Number(f.dateModified) : null,
         fibonacci: fib,
-        hasRoadmap: !!rawDesc && hasTrigger(rawDesc),
+        hasRoadmap: (!!rawDesc && hasTrigger(rawDesc)) || !!wbPinnedIds[String(Number(row.id))] || hasRmTag,
         releases: rels,
         tags: tags,
         columnPHID: colInfo ? colInfo.phid : null,
@@ -1879,6 +1948,8 @@
     hasTrigger: hasTrigger,
     appendTriggerLine: appendTriggerLine,
     parsePatternList: parsePatternList,
+    parseTagPatternList: parseTagPatternList,
+    matchesRoadmapTag: matchesRoadmapTag,
     pickReleasePattern: pickReleasePattern,
     autoDetectReleasePattern: autoDetectReleasePattern,
     priorityValue: priorityValue,
