@@ -57,7 +57,7 @@
     }
     activeTabId = tab.id;
     var taskMatch = tab.url.match(/\/T([1-9]\d*)(?:[/?#]|$)/);
-    var boardMatch = tab.url.match(/\/project\/board\/([1-9]\d*)(?:[/?#]|$)/);
+    var boardMatch = tab.url.match(/\/project\/(?:board|view)\/([1-9]\d*)(?:[/?#]|$)/);
     activeTaskId = taskMatch ? parseInt(taskMatch[1], 10) : 0;
     activeBoardId = boardMatch ? parseInt(boardMatch[1], 10) : 0;
 

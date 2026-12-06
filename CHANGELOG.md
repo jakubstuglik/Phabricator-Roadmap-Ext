@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
+### Added
+- **Tag-Triggered Inline Roadmap Rendering in Phabricator Server Extension (`extension/RoadmapTagTaskField.php`):**
+  - Drop-in zero-storage `ManiphestCustomField` that automatically renders an inline Roadmap board on `/T<id>` (hiding stock Related Objects and folding minor timeline history) whenever a task carries a project tag matching `roadmap.roadmap-tags` — with zero database migrations, zero core file edits, and zero need for `RoadmapPhabricatorRender` in task descriptions (skips rendering automatically if a description trigger is already present to avoid duplicates).
+- **Full Stock-Phabricator Parity & Migration Toolkit for Chrome Extension Users:**
+  - **Configurable `"Mark as Roadmap"` action + `Unmark Roadmap`:** Each Chrome extension profile can choose what **Mark as Roadmap** / **+ New Roadmap** does: **Pin locally in Chrome** (default — zero edits to Phabricator descriptions), **Add first Roadmap Tag** (shared via Phabricator project tags), or **Append `RoadmapPhabricatorRender`**. Tasks marked via local pin or Roadmap Tag also offer **Unmark Roadmap** in the context menu.
+  - **Built-in Maniphest `Points` Fallback & Local Release Capacities:** When no custom `fibonacci` effort field exists on a stock Phabricator instance, the Chrome extension automatically falls back to Phabricator's built-in Maniphest **`points`** field (`Points` / `pts`, also explicitly selectable via `points` in profile Settings). When no custom project capacity field exists (`custom.roadmap.capacity`), release capacity budgets save cleanly in local Chrome storage (`local` pill badge) so capacity bars, overload alerts, and the Workload drawer work on 100% unmodified Phabricator.
+  - **`/project/view/<id>/` Support & Bookmarkable `#roadmap` URL Hash:** The Chrome extension now injects **`Roadmap View`** on project overview pages (`/project/view/<id>/`) in addition to workboards, and automatically opens Roadmap View on `/project/board/<id>/#roadmap`, `/project/view/<id>/#roadmap`, and `/T<id>#roadmap` without altering saved pin preferences.
+  - **Context Menu & UI Copy Parity:** Enabled **`Close as duplicate`** in Chrome extension mode (opening Phabricator's native duplicate dialog with auto-refresh on return) and generalized `+` Details panel and Create modal copy to accurately describe local pins, Roadmap Tags, or description triggers.
+  - **Migrate to Phabricator Server Extension Tool & Token-Free JSON Export/Import (`options.html`):** Added a **Migrate Local Chrome Settings to Phabricator Server** section generating ready-to-paste `./bin/config set` commands plus 1-click Conduit batch transfer for locally pinned roadmap tasks (to a Roadmap Tag or `RoadmapPhabricatorRender`) and local release capacities, alongside **Export / Import Settings (JSON)** strictly excluding Conduit API tokens.
+
 ## [1.4.1] - 2026-12-06
 
 ### Added

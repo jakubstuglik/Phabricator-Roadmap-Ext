@@ -53,16 +53,24 @@ final class RoadmapRemarkupBlockRule
     if ($explicit_task && $parsed['days'] !== null) {
       $query['days'] = $parsed['days'];
     }
-    $src = '/roadmap/embed/'.$task_id.'/';
+    return self::renderEmbed($task_id, $query, !$explicit_task);
+  }
+
+  public static function renderEmbed(
+    $task_id,
+    array $query = array(),
+    $is_own = true,
+    array $extra_attrs = array()) {
+    $src = '/roadmap/embed/'.((int)$task_id).'/';
     if ($query) {
       $src .= '?'.http_build_query($query);
     }
 
     $out = array();
     // Hide the stock Related Objects task graph and fold non-comment timeline
-    // history only when this roadmap is embedded in the task description
+    // history only when this roadmap is embedded as the task's own board
     // (not when referenced inside a timeline comment or with an explicit Tnnn).
-    if (!$explicit_task) {
+    if ($is_own) {
       $css = 'body:has(.phui-property-list-section .roadmap-frame[data-roadmap-own]) '
         .'.phui-object-box:has(table.object-graph-table){display:none !important}'
         .'html:not(.rm-history-ready):has(.phui-property-list-section .roadmap-frame[data-roadmap-own]) '
@@ -83,8 +91,11 @@ final class RoadmapRemarkupBlockRule
       'style' => 'display:block;width:100%;height:640px;border:0;border-radius:10px;background:#eef0f3;',
       'allow' => 'fullscreen',
     );
-    if (!$explicit_task) {
+    if ($is_own) {
       $frame_attrs['data-roadmap-own'] = '1';
+    }
+    foreach ($extra_attrs as $k => $v) {
+      $frame_attrs[$k] = $v;
     }
     $out[] = phutil_tag('iframe', $frame_attrs);
     return $out;

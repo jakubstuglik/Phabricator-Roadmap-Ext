@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  var SCRIPT_TOKEN = "wb-v2:" + (chrome.runtime && chrome.runtime.id ? chrome.runtime.id : "");
+  var SCRIPT_TOKEN = "wb-v3:" + (chrome.runtime && chrome.runtime.id ? chrome.runtime.id : "");
   if (window.__phabRoadmapExtToken === SCRIPT_TOKEN) {
     return;
   }
@@ -10,14 +10,25 @@
   window.__phabRoadmapExtLoaded = true;
 
   var taskMatch = window.location.pathname.match(/^\/T([1-9]\d*)(?:\/|$)/);
-  var boardMatch = window.location.pathname.match(/^\/project\/board\/([1-9]\d*)(?:\/|$)/);
+  var boardMatch = window.location.pathname.match(/^\/project\/(?:board|view)\/([1-9]\d*)(?:\/|$)/);
   if (!taskMatch && !boardMatch) {
     return;
   }
   var PAGE_TASK_ID = taskMatch ? parseInt(taskMatch[1], 10) : 0;
   var PAGE_BOARD_ID = boardMatch ? parseInt(boardMatch[1], 10) : 0;
   var IS_WORKBOARD = PAGE_BOARD_ID > 0;
+  var IS_PROJECT_VIEW = /^\/project\/view\/[1-9]\d*(?:\/|$)/.test(window.location.pathname);
   var EXT_ORIGIN = chrome.runtime.getURL("").replace(/\/+$/, "");
+
+  function hasRoadmapHash() {
+    return /^#roadmap(?:$|[?&/])/i.test(window.location.hash || "");
+  }
+
+  function clearRoadmapHash() {
+    if (hasRoadmapHash() && window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
 
   var state = {
     config: null,
@@ -462,6 +473,7 @@
       toggleHostFullscreen();
     } else if (data.type === "closeWorkboardOverlay") {
       if (IS_WORKBOARD) {
+        clearRoadmapHash();
         unmountRoadmap();
         chrome.runtime.sendMessage({
           type: "setBoardRender",
@@ -477,7 +489,9 @@
     if (!state.boardBtn) {
       return;
     }
-    state.boardBtn.textContent = state.active ? "\u2190 Workboard" : "Roadmap View";
+    state.boardBtn.textContent = state.active
+      ? (IS_PROJECT_VIEW ? "\u2190 Project" : "\u2190 Workboard")
+      : "Roadmap View";
     state.boardBtn.classList.toggle("is-active", state.active);
   }
 
@@ -496,6 +510,7 @@
       if (next) {
         mountWorkboardRoadmap();
       } else {
+        clearRoadmapHash();
         unmountRoadmap();
       }
       chrome.runtime.sendMessage({
@@ -710,6 +725,9 @@
     if (!state.config || state.serverRendered) {
       return false;
     }
+    if (hasRoadmapHash()) {
+      return true;
+    }
     if (IS_WORKBOARD) {
       return state.config.pinnedPref === true;
     }
@@ -721,6 +739,15 @@
     }
     return !!((state.trigger || hasMatchingRoadmapTagOnPage(state.config.roadmapTags)) && state.config.autoRender);
   }
+
+  window.addEventListener("hashchange", function () {
+    if (!state.config || state.serverRendered) {
+      return;
+    }
+    if (hasRoadmapHash() && !state.active) {
+      mountRoadmap();
+    }
+  });
 
   function init() {
     state.serverRendered = hasServerRoadmapFrame();

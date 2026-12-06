@@ -425,6 +425,87 @@ try {
         'workboard-created roadmap task has hasRoadmap=true, chosen column, and release tag');
     }
   }
+
+  // --- 9. Tag-triggered inline roadmap rendering (RoadmapTagTaskField) ---
+  $client_north = id(new PhabricatorProjectQuery())
+    ->setViewer($actor)
+    ->withNames(array('Client-North'))
+    ->executeOne();
+  if ($client_north) {
+    $tag_task = make_temp_task(
+      $actor,
+      '[TEST] Tag Triggered Roadmap Task',
+      'Plain description with no trigger line.');
+    $cleanup[] = $tag_task;
+    id(new ManiphestTransactionEditor())
+      ->setActor($actor)
+      ->setContentSource(PhabricatorContentSource::newForSource(
+        PhabricatorConsoleContentSource::SOURCECONST))
+      ->setContinueOnNoEffect(true)
+      ->setContinueOnMissingFields(true)
+      ->applyTransactions($tag_task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue('edge:type', PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue(array('+' => array($client_north->getPHID() => $client_north->getPHID()))),
+      ));
+
+    $both_task = make_temp_task(
+      $actor,
+      '[TEST] Both Trigger And Tag Task',
+      "Intro\n\nRoadmapPhabricatorRender");
+    $cleanup[] = $both_task;
+    id(new ManiphestTransactionEditor())
+      ->setActor($actor)
+      ->setContentSource(PhabricatorContentSource::newForSource(
+        PhabricatorConsoleContentSource::SOURCECONST))
+      ->setContinueOnNoEffect(true)
+      ->setContinueOnMissingFields(true)
+      ->applyTransactions($both_task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue('edge:type', PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue(array('+' => array($client_north->getPHID() => $client_north->getPHID()))),
+      ));
+
+    $plain_task = make_temp_task(
+      $actor,
+      '[TEST] Untagged Plain Task',
+      'Plain description.');
+    $cleanup[] = $plain_task;
+
+    $env = PhabricatorEnv::beginScopedEnv();
+    try {
+      $env->overrideEnvConfig('roadmap.roadmap-tags', 'Client-North');
+
+      $f_tag = new RoadmapTagTaskField();
+      $f_tag->setObject($tag_task);
+      $f_tag->setViewer($actor);
+      $rendered_tag = $f_tag->renderPropertyViewValue(array());
+      $rendered_tag_html = $rendered_tag !== null ? (string)hsprintf('%s', $rendered_tag) : '';
+      t_assert(
+        strpos($rendered_tag_html, 'data-roadmap-own="1"') !== false
+          && strpos($rendered_tag_html, 'data-roadmap-source="tag"') !== false
+          && strpos($rendered_tag_html, '/roadmap/embed/'.$tag_task->getID().'/') !== false,
+        'RoadmapTagTaskField renders inline roadmap embed for task tagged with roadmap.roadmap-tags');
+
+      $f_both = new RoadmapTagTaskField();
+      $f_both->setObject($both_task);
+      $f_both->setViewer($actor);
+      t_assert(
+        $f_both->renderPropertyViewValue(array()) === null,
+        'RoadmapTagTaskField returns null when task already has RoadmapPhabricatorRender (no double embed)');
+
+      $f_plain = new RoadmapTagTaskField();
+      $f_plain->setObject($plain_task);
+      $f_plain->setViewer($actor);
+      t_assert(
+        $f_plain->renderPropertyViewValue(array()) === null,
+        'RoadmapTagTaskField returns null for tasks without matching roadmap.roadmap-tags');
+    } finally {
+      unset($env);
+    }
+  }
 } finally {
   destroy_tasks($cleanup);
 }

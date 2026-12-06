@@ -474,38 +474,102 @@
     return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
   }
 
-  function discoverDaysConduitKey(tasksMap, configuredDaysField) {
-    if (configuredDaysField) {
-      if (configuredDaysField.indexOf("custom.") === 0) {
-        return configuredDaysField;
-      }
-      if (configuredDaysField.indexOf("std:maniphest:") === 0) {
-        return "custom." + configuredDaysField.slice("std:maniphest:".length);
-      }
-      return "custom." + configuredDaysField;
+  function normalizeCustomKey(key) {
+    if (key.indexOf("custom.") === 0) {
+      return key;
     }
-    var phids = Object.keys(tasksMap);
+    if (key.indexOf("std:maniphest:") === 0) {
+      return "custom." + key.slice("std:maniphest:".length);
+    }
+    return "custom." + key;
+  }
+
+  function parseEffortNumber(val) {
+    if (val === null || val === undefined || val === "") {
+      return null;
+    }
+    var n = Number(val);
+    if (!isFinite(n) || n <= 0) {
+      return null;
+    }
+    return Math.round(n * 100) / 100;
+  }
+
+  function resolveEffortConfig(tasksMap, configuredDaysField, isSearchShape) {
+    var cfg = String(configuredDaysField || "").trim();
+    if (cfg.toLowerCase() === "points") {
+      return { conduitKey: "points", label: "Points", unit: "pts", isPoints: true };
+    }
+    if (cfg) {
+      return { conduitKey: normalizeCustomKey(cfg), label: cfg, unit: "d", isPoints: false };
+    }
+    var phids = Object.keys(tasksMap || {});
     for (var i = 0; i < phids.length; i++) {
-      var aux = tasksMap[phids[i]] && tasksMap[phids[i]].auxiliary;
-      if (!aux || typeof aux !== "object") {
+      var entry = tasksMap[phids[i]];
+      var bag = isSearchShape ? (entry && entry.fields) : (entry && entry.auxiliary);
+      if (!bag || typeof bag !== "object") {
         continue;
       }
-      var keys = Object.keys(aux);
+      var keys = Object.keys(bag);
       for (var j = 0; j < keys.length; j++) {
         var key = keys[j];
+        if (isSearchShape && key.indexOf("custom.") !== 0) {
+          continue;
+        }
         if (key.toLowerCase().indexOf("fibonacci") === -1) {
           continue;
         }
-        if (key.indexOf("std:maniphest:") === 0) {
-          return "custom." + key.slice("std:maniphest:".length);
-        }
-        if (key.indexOf("custom.") === 0) {
-          return key;
-        }
-        return "custom." + key;
+        return {
+          conduitKey: normalizeCustomKey(key),
+          label: "Fibonacci days",
+          unit: "d",
+          isPoints: false
+        };
       }
     }
-    return "custom.roadmap.fibonacci";
+    return { conduitKey: "points", label: "Points", unit: "pts", isPoints: true };
+  }
+
+  function discoverDaysConduitKey(tasksMap, configuredDaysField) {
+    return resolveEffortConfig(tasksMap, configuredDaysField, false).conduitKey;
+  }
+
+  function firstConcreteTag(tagPatterns) {
+    var list = parseTagPatternList(tagPatterns);
+    for (var i = 0; i < list.length; i++) {
+      if (!/[*#?]/.test(list[i])) {
+        return list[i];
+      }
+    }
+    return null;
+  }
+
+  function normalizeMarkMode(mode, hasPinCallback) {
+    var m = String(mode || "").trim().toLowerCase();
+    if (m === "pin" || m === "tag" || m === "trigger") {
+      return m;
+    }
+    return hasPinCallback ? "pin" : "trigger";
+  }
+
+  async function findProjectPhidByName(call, name) {
+    var target = String(name || "").trim();
+    if (!target) {
+      return null;
+    }
+    var res = await call("project.search", {
+      constraints: { name: target },
+      limit: 25
+    });
+    var rows = (res && Array.isArray(res.data)) ? res.data : [];
+    var lower = target.toLowerCase();
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (r && r.phid && r.fields && String(r.fields.name || "").trim().toLowerCase() === lower) {
+        return r.phid;
+      }
+    }
+    return null;
   }
 
   function formatUtcDate(epochSec) {
@@ -744,6 +808,7 @@
 
     // Fetch all release projects + capacity budgets via project.search
     var releasesMap = {};
+    var hasServerCapacityField = false;
     try {
       var after = null;
       var pages = 0;
@@ -765,18 +830,29 @@
           }
           var pname = String(proj.fields.name);
           projects[proj.phid] = pname;
+          var fkeysAll = Object.keys(proj.fields);
+          for (var fka = 0; fka < fkeysAll.length; fka++) {
+            var keyA = fkeysAll[fka];
+            if (keyA.indexOf("custom.") === 0) {
+              var lkA = keyA.toLowerCase();
+              if (lkA.indexOf("capacity") !== -1 || lkA.indexOf("fibonacci") !== -1) {
+                hasServerCapacityField = true;
+                capacityFieldKey = keyA;
+              }
+            }
+          }
           if (!isReleaseName(pname, effectivePattern)) {
             continue;
           }
           var cap = null;
-          var fkeys = Object.keys(proj.fields);
-          for (var fk = 0; fk < fkeys.length; fk++) {
-            var key = fkeys[fk];
+          for (var fk = 0; fk < fkeysAll.length; fk++) {
+            var key = fkeysAll[fk];
             var lk = key.toLowerCase();
             if (lk.indexOf("capacity") === -1 && lk.indexOf("fibonacci") === -1) {
               continue;
             }
             if (key.indexOf("custom.") === 0) {
+              hasServerCapacityField = true;
               capacityFieldKey = key;
             }
             var val = Number(proj.fields[key]);
@@ -785,7 +861,12 @@
               break;
             }
           }
-          releasesMap[pname] = { name: pname, phid: proj.phid, capacity: cap };
+          releasesMap[pname] = {
+            name: pname,
+            phid: proj.phid,
+            capacity: cap,
+            capacitySource: cap !== null ? "server" : null
+          };
         }
         after = searchRes && searchRes.cursor && searchRes.cursor.after ? searchRes.cursor.after : null;
         if (!after) {
@@ -799,18 +880,37 @@
     Object.keys(projects).forEach(function (phid) {
       var nm = projects[phid];
       if (nm && isReleaseName(nm, effectivePattern) && !releasesMap[nm]) {
-        releasesMap[nm] = { name: nm, phid: phid, capacity: null };
+        releasesMap[nm] = { name: nm, phid: phid, capacity: null, capacitySource: null };
       }
     });
+
+    var localCaps = (opts.localCapacities && typeof opts.localCapacities === "object") ? opts.localCapacities : {};
+    Object.keys(releasesMap).forEach(function (rname) {
+      var rItem = releasesMap[rname];
+      if (rItem.capacity === null && localCaps[rname] !== undefined) {
+        var lv = Number(localCaps[rname]);
+        if (isFinite(lv) && lv > 0) {
+          rItem.capacity = Math.floor(lv);
+          rItem.capacitySource = "local";
+        }
+      }
+      if (!rItem.capacitySource) {
+        rItem.capacitySource = hasServerCapacityField ? "server" : "local";
+      }
+    });
+
+    var effortCfg = resolveEffortConfig(tasks, daysField, false);
 
     // Build task records matching RoadmapGraph::load() / bin/roadmap.php shape
     var pinnedIds = (opts.pinnedTaskIds && typeof opts.pinnedTaskIds === "object") ? opts.pinnedTaskIds : {};
     var roadmapTags = parseTagPatternList(opts.roadmapTags);
+    var markMode = normalizeMarkMode(opts.roadmapMarkMode, typeof opts.onPinTask === "function");
     var records = [];
     Object.keys(tasks).forEach(function (phid) {
       var task = tasks[phid];
       var rels = [];
       var hasRoadmapTag = false;
+      var matchedRoadmapTagPhids = [];
       var pPhids = task.projectPHIDs || [];
       for (var i = 0; i < pPhids.length; i++) {
         var nm = projects[pPhids[i]];
@@ -822,6 +922,7 @@
         }
         if (roadmapTags.length && matchesRoadmapTag(nm, roadmapTags)) {
           hasRoadmapTag = true;
+          matchedRoadmapTagPhids.push(pPhids[i]);
         }
       }
       rels.sort(naturalCompare);
@@ -857,6 +958,15 @@
 
       var isLocked = !!task.locked;
       var prioName = task.priority || null;
+      var hasTrig = !isLocked && !!task.description && hasTrigger(task.description);
+      var isPinned = !isLocked && !!pinnedIds[String(Number(task.id))];
+      var sources = [];
+      if (hasTrig) { sources.push("trigger"); }
+      if (isPinned) { sources.push("pin"); }
+      if (!isLocked && hasRoadmapTag) { sources.push("tag"); }
+      var effortVal = effortCfg.isPoints
+        ? parseEffortNumber(task.points)
+        : auxNumber(task.auxiliary, "fibonacci", daysField);
       records.push({
         id: Number(task.id),
         phid: task.phid,
@@ -873,12 +983,11 @@
         due: due ? formatUtcDate(due) : null,
         dueEpoch: due,
         dateModified: (!isLocked && task.dateModified) ? Number(task.dateModified) : null,
-        fibonacci: auxNumber(task.auxiliary, "fibonacci", daysField),
-        hasRoadmap: !isLocked && (
-          (!!task.description && hasTrigger(task.description))
-          || !!pinnedIds[String(Number(task.id))]
-          || hasRoadmapTag
-        ),
+        fibonacci: effortVal,
+        hasRoadmap: sources.length > 0,
+        roadmapSources: sources,
+        roadmapTagPhids: matchedRoadmapTagPhids,
+        canUnmarkRoadmap: !isLocked && (isPinned || hasRoadmapTag),
         releases: rels,
         subtaskIds: subIds,
         parentIds: parentIds,
@@ -887,7 +996,6 @@
       });
     });
 
-    var daysConduitKey = discoverDaysConduitKey(tasks, daysField);
     var releasesArr = Object.keys(releasesMap).map(function (k) { return releasesMap[k]; });
     releasesArr.sort(function (a, b) { return naturalCompare(a.name, b.name); });
 
@@ -901,13 +1009,17 @@
       truncated: truncated,
       pattern: effectivePattern,
       daysField: daysField,
-      daysLabel: daysField || "Fibonacci days",
+      daysLabel: effortCfg.label,
+      daysUnit: effortCfg.unit,
+      roadmapMarkMode: markMode,
+      primaryRoadmapTag: firstConcreteTag(roadmapTags),
       users: activeUsers,
       conduit: {
         endpoint: baseUrl,
         token: null, // Never expose API token into board DOM!
         capacityField: capacityFieldKey,
-        daysField: daysConduitKey
+        hasServerCapacityField: hasServerCapacityField,
+        daysField: effortCfg.conduitKey
       },
       releases: releasesArr,
       tasks: records
@@ -968,6 +1080,9 @@
   }
 
   async function applyMutation(call, rootId, payload, options) {
+    options = Object.assign({}, options || {});
+    options.pinnedTaskIds = Object.assign({}, options.pinnedTaskIds || {});
+    options.localCapacities = Object.assign({}, options.localCapacities || {});
     var graph = await loadRoadmapGraph(call, rootId, options);
     var taskById = {};
     var phidSet = {};
@@ -990,10 +1105,34 @@
       if (!targetRel) {
         throw new Error("Unknown release: " + payload.release);
       }
-      await call("project.edit", {
-        objectIdentifier: targetRel.phid,
-        transactions: [{ type: graph.conduit.capacityField, value: Number(payload.days) }]
-      });
+      var capVal = (payload.days === null || payload.days === "" || payload.days === undefined || Number(payload.days) <= 0)
+        ? null
+        : Math.floor(Number(payload.days));
+      if (graph.conduit.hasServerCapacityField) {
+        try {
+          await call("project.edit", {
+            objectIdentifier: targetRel.phid,
+            transactions: [{ type: graph.conduit.capacityField, value: capVal }]
+          });
+        } catch (capErr) {
+          if (typeof options.onSaveLocalCapacity === "function") {
+            await options.onSaveLocalCapacity(targetRel.name, capVal);
+            if (capVal === null) { delete options.localCapacities[targetRel.name]; }
+            else { options.localCapacities[targetRel.name] = capVal; }
+          } else {
+            throw capErr;
+          }
+        }
+      } else if (typeof options.onSaveLocalCapacity === "function") {
+        await options.onSaveLocalCapacity(targetRel.name, capVal);
+        if (capVal === null) { delete options.localCapacities[targetRel.name]; }
+        else { options.localCapacities[targetRel.name] = capVal; }
+      } else {
+        await call("project.edit", {
+          objectIdentifier: targetRel.phid,
+          transactions: [{ type: graph.conduit.capacityField, value: capVal }]
+        });
+      }
     } else if (action === "taskDays") {
       var dt = taskById[payload.taskId];
       if (!dt) {
@@ -1029,14 +1168,48 @@
       if (!mr) {
         throw new Error("Task T" + payload.taskId + " not found on board.");
       }
-      var curQ = await call("maniphest.query", { ids: [Number(payload.taskId)] });
-      var curObj = curQ && curQ[mr.phid] ? curQ[mr.phid] : null;
-      var curDesc = curObj ? String(curObj.description || "") : "";
-      if (!hasTrigger(curDesc)) {
-        var nextDesc = appendTriggerLine(curDesc, graph.pattern);
+      var markMode = normalizeMarkMode(options.roadmapMarkMode, typeof options.onPinTask === "function");
+      if (markMode === "pin" && typeof options.onPinTask === "function") {
+        await options.onPinTask(mr.id, true);
+        options.pinnedTaskIds[String(mr.id)] = true;
+      } else if (markMode === "tag") {
+        var tagName = firstConcreteTag(options.roadmapTags);
+        if (!tagName) {
+          throw new Error("No concrete Roadmap Tag configured. Set a Roadmap Tag (e.g. Roadmap) in extension Settings or switch Mark Mode.");
+        }
+        var tagPhid = await findProjectPhidByName(call, tagName);
+        if (!tagPhid) {
+          throw new Error('Phabricator project tag "' + tagName + '" was not found. Create it in Phabricator or switch Mark Mode in Settings.');
+        }
         await call("maniphest.edit", {
           objectIdentifier: mr.phid,
-          transactions: [{ type: "description", value: nextDesc }]
+          transactions: [{ type: "projects.add", value: [tagPhid] }]
+        });
+      } else {
+        var curQ = await call("maniphest.query", { ids: [Number(payload.taskId)] });
+        var curObj = curQ && curQ[mr.phid] ? curQ[mr.phid] : null;
+        var curDesc = curObj ? String(curObj.description || "") : "";
+        if (!hasTrigger(curDesc)) {
+          var nextDesc = appendTriggerLine(curDesc, graph.pattern);
+          await call("maniphest.edit", {
+            objectIdentifier: mr.phid,
+            transactions: [{ type: "description", value: nextDesc }]
+          });
+        }
+      }
+    } else if (action === "unmarkRoadmap") {
+      var um = taskById[payload.taskId];
+      if (!um) {
+        throw new Error("Task T" + payload.taskId + " not found on board.");
+      }
+      if (options.pinnedTaskIds[String(um.id)] && typeof options.onPinTask === "function") {
+        await options.onPinTask(um.id, null);
+        delete options.pinnedTaskIds[String(um.id)];
+      }
+      if (um.roadmapTagPhids && um.roadmapTagPhids.length) {
+        await call("maniphest.edit", {
+          objectIdentifier: um.phid,
+          transactions: [{ type: "projects.remove", value: um.roadmapTagPhids }]
         });
       }
     } else if (action === "move") {
@@ -1410,6 +1583,7 @@
     // 5. Discover release projects & capacities via project.search
     var releasesMap = {};
     var capacityFieldKey = "custom.roadmap.capacity";
+    var hasServerCapacityField = false;
     var afterProj = null;
     for (var prPage = 0; prPage < 8; prPage++) {
       var prReq = { limit: 100 };
@@ -1422,6 +1596,16 @@
         var pr = prRows[j];
         var fields = pr.fields || {};
         var nm = fields.name || "";
+        Object.keys(fields).forEach(function (fk) {
+          if (fk.indexOf("custom.") !== 0) {
+            return;
+          }
+          var lfk = fk.toLowerCase();
+          if (lfk.indexOf("capacity") !== -1 || lfk.indexOf("fibonacci") !== -1) {
+            hasServerCapacityField = true;
+            capacityFieldKey = fk;
+          }
+        });
         if (!nm || !isReleaseName(nm, effectivePattern)) {
           continue;
         }
@@ -1434,13 +1618,19 @@
           if (lfk.indexOf("capacity") === -1 && lfk.indexOf("fibonacci") === -1) {
             return;
           }
+          hasServerCapacityField = true;
           capacityFieldKey = fk;
           var n = Number(fields[fk]);
           if (isFinite(n) && n > 0) {
             cap = Math.floor(n);
           }
         });
-        releasesMap[nm] = { name: nm, phid: pr.phid, capacity: cap };
+        releasesMap[nm] = {
+          name: nm,
+          phid: pr.phid,
+          capacity: cap,
+          capacitySource: cap !== null ? "server" : null
+        };
       }
       if (!prRes || !prRes.cursor || !prRes.cursor.after) {
         break;
@@ -1591,8 +1781,9 @@
     // 8. Build task records
     var wbPinnedIds = (options && options.pinnedTaskIds && typeof options.pinnedTaskIds === "object") ? options.pinnedTaskIds : {};
     var wbRoadmapTags = parseTagPatternList(options && options.roadmapTags);
+    var wbMarkMode = normalizeMarkMode(options && options.roadmapMarkMode, typeof (options && options.onPinTask) === "function");
+    var effortCfg = resolveEffortConfig(rawByPhid, daysField, true);
     var records = [];
-    var daysConduitKey = "custom.roadmap.fibonacci";
     var openRelSet = {};
     var allTagSet = {};
 
@@ -1603,6 +1794,7 @@
       var rels = [];
       var tags = [];
       var hasRmTag = false;
+      var matchedTagPhids = [];
       for (var i = 0; i < pPhids.length; i++) {
         if (pPhids[i] === projectPhid) { continue; }
         var pnm = projNames[pPhids[i]];
@@ -1610,7 +1802,7 @@
         if (isReleaseName(pnm, effectivePattern)) {
           rels.push(pnm);
           if (!releasesMap[pnm]) {
-            releasesMap[pnm] = { name: pnm, phid: pPhids[i], capacity: null };
+            releasesMap[pnm] = { name: pnm, phid: pPhids[i], capacity: null, capacitySource: null };
           }
         } else {
           tags.push(pnm);
@@ -1618,13 +1810,14 @@
         }
         if (wbRoadmapTags.length && matchesRoadmapTag(pnm, wbRoadmapTags)) {
           hasRmTag = true;
+          matchedTagPhids.push(pPhids[i]);
         }
       }
       rels.sort(naturalCompare);
       tags.sort(naturalCompare);
 
       var due = null;
-      var fib = null;
+      var fib = effortCfg.isPoints ? parseEffortNumber(f.points) : null;
       Object.keys(f).forEach(function (fk) {
         if (fk.indexOf("custom.") !== 0) { return; }
         var lfk = fk.toLowerCase();
@@ -1632,11 +1825,12 @@
           var dn = Number(f[fk]);
           if (isFinite(dn) && dn > 0) { due = Math.floor(dn); }
         }
-        var hitFib = daysField ? fieldMatchesKey(fk, daysField) : (lfk.indexOf("fibonacci") !== -1);
-        if (hitFib) {
-          daysConduitKey = fk;
-          var fn = Number(f[fk]);
-          if (isFinite(fn) && fn > 0) { fib = Math.floor(fn); }
+        if (!effortCfg.isPoints) {
+          var hitFib = daysField ? fieldMatchesKey(fk, daysField) : (lfk.indexOf("fibonacci") !== -1);
+          if (hitFib) {
+            var fn = parseEffortNumber(f[fk]);
+            if (fn !== null) { fib = fn; }
+          }
         }
       });
 
@@ -1663,6 +1857,12 @@
       });
 
       var rawDesc = (f.description && typeof f.description.raw === "string") ? f.description.raw : "";
+      var hasTrig = !!rawDesc && hasTrigger(rawDesc);
+      var isPinned = !!wbPinnedIds[String(Number(row.id))];
+      var wbSources = [];
+      if (hasTrig) { wbSources.push("trigger"); }
+      if (isPinned) { wbSources.push("pin"); }
+      if (hasRmTag) { wbSources.push("tag"); }
       records.push({
         id: Number(row.id),
         phid: phid,
@@ -1680,7 +1880,10 @@
         dueEpoch: due,
         dateModified: f.dateModified ? Number(f.dateModified) : null,
         fibonacci: fib,
-        hasRoadmap: (!!rawDesc && hasTrigger(rawDesc)) || !!wbPinnedIds[String(Number(row.id))] || hasRmTag,
+        hasRoadmap: wbSources.length > 0,
+        roadmapSources: wbSources,
+        roadmapTagPhids: matchedTagPhids,
+        canUnmarkRoadmap: isPinned || hasRmTag,
         releases: rels,
         tags: tags,
         columnPHID: colInfo ? colInfo.phid : null,
@@ -1692,6 +1895,21 @@
         uri: baseUrl + "/T" + row.id,
         isRoot: false
       });
+    });
+
+    var wbLocalCaps = (options && options.localCapacities && typeof options.localCapacities === "object") ? options.localCapacities : {};
+    Object.keys(releasesMap).forEach(function (rname) {
+      var rItem = releasesMap[rname];
+      if (rItem.capacity === null && wbLocalCaps[rname] !== undefined) {
+        var lv = Number(wbLocalCaps[rname]);
+        if (isFinite(lv) && lv > 0) {
+          rItem.capacity = Math.floor(lv);
+          rItem.capacitySource = "local";
+        }
+      }
+      if (!rItem.capacitySource) {
+        rItem.capacitySource = hasServerCapacityField ? "server" : "local";
+      }
     });
 
     var releasesArr = Object.keys(releasesMap).map(function (k) { return releasesMap[k]; });
@@ -1735,7 +1953,10 @@
       tags: allTags,
       users: activeUsers,
       daysField: daysField,
-      daysLabel: daysField || "Fibonacci days",
+      daysLabel: effortCfg.label,
+      daysUnit: effortCfg.unit,
+      roadmapMarkMode: wbMarkMode,
+      primaryRoadmapTag: firstConcreteTag(wbRoadmapTags),
       closedAvailableCount: closedAvailableCount,
       closedLoaded: {
         releases: loadedClosedReleases,
@@ -1745,7 +1966,8 @@
         endpoint: baseUrl,
         token: null,
         capacityField: capacityFieldKey,
-        daysField: daysConduitKey
+        hasServerCapacityField: hasServerCapacityField,
+        daysField: effortCfg.conduitKey
       },
       releases: releasesArr,
       tasks: records
@@ -1754,6 +1976,8 @@
 
   async function applyWorkboardMutation(call, projectId, payload, options) {
     options = Object.assign({}, options || {});
+    options.pinnedTaskIds = Object.assign({}, options.pinnedTaskIds || {});
+    options.localCapacities = Object.assign({}, options.localCapacities || {});
     if (payload && payload.pattern) {
       options.overridePattern = payload.pattern;
     }
@@ -1768,6 +1992,15 @@
     if (action === "reload") {
       var reloaded = await loadWorkboardGraph(call, projectId, options);
       return { graph: reloaded, createdId: null };
+    }
+    var preMarkMode = normalizeMarkMode(options.roadmapMarkMode, typeof options.onPinTask === "function");
+    if (action === "markRoadmap" && preMarkMode === "pin" && typeof options.onPinTask === "function") {
+      var pinTid = Number(payload.taskId);
+      if (!pinTid) { throw new Error("Missing taskId"); }
+      await options.onPinTask(pinTid, true);
+      options.pinnedTaskIds[String(pinTid)] = true;
+      var pinnedGraph = await loadWorkboardGraph(call, projectId, options);
+      return { graph: pinnedGraph, createdId: null };
     }
 
     var graph = await loadWorkboardGraph(call, projectId, options);
@@ -1785,10 +2018,34 @@
         if (graph.releases[r].name === payload.release) { targetRel = graph.releases[r]; break; }
       }
       if (!targetRel) { throw new Error("Unknown release: " + payload.release); }
-      await call("project.edit", {
-        objectIdentifier: targetRel.phid,
-        transactions: [{ type: graph.conduit.capacityField, value: Number(payload.days) }]
-      });
+      var capVal = (payload.days === null || payload.days === "" || payload.days === undefined || Number(payload.days) <= 0)
+        ? null
+        : Math.floor(Number(payload.days));
+      if (graph.conduit.hasServerCapacityField) {
+        try {
+          await call("project.edit", {
+            objectIdentifier: targetRel.phid,
+            transactions: [{ type: graph.conduit.capacityField, value: capVal }]
+          });
+        } catch (capErr) {
+          if (typeof options.onSaveLocalCapacity === "function") {
+            await options.onSaveLocalCapacity(targetRel.name, capVal);
+            if (capVal === null) { delete options.localCapacities[targetRel.name]; }
+            else { options.localCapacities[targetRel.name] = capVal; }
+          } else {
+            throw capErr;
+          }
+        }
+      } else if (typeof options.onSaveLocalCapacity === "function") {
+        await options.onSaveLocalCapacity(targetRel.name, capVal);
+        if (capVal === null) { delete options.localCapacities[targetRel.name]; }
+        else { options.localCapacities[targetRel.name] = capVal; }
+      } else {
+        await call("project.edit", {
+          objectIdentifier: targetRel.phid,
+          transactions: [{ type: graph.conduit.capacityField, value: capVal }]
+        });
+      }
     } else if (action === "taskDays") {
       var dt = taskById[payload.taskId];
       if (!dt) { throw new Error("Task T" + payload.taskId + " not found on board."); }
@@ -1814,13 +2071,45 @@
     } else if (action === "markRoadmap") {
       var mr = taskById[payload.taskId];
       if (!mr) { throw new Error("Task T" + payload.taskId + " not found on board."); }
-      var qRes = await call("maniphest.query", { ids: [Number(payload.taskId)] });
-      var qObj = qRes && qRes[mr.phid] ? qRes[mr.phid] : null;
-      var curD = qObj ? String(qObj.description || "") : "";
-      if (!hasTrigger(curD)) {
+      var markMode = normalizeMarkMode(options.roadmapMarkMode, typeof options.onPinTask === "function");
+      if (markMode === "pin" && typeof options.onPinTask === "function") {
+        await options.onPinTask(mr.id, true);
+        options.pinnedTaskIds[String(mr.id)] = true;
+      } else if (markMode === "tag") {
+        var tagName = firstConcreteTag(options.roadmapTags);
+        if (!tagName) {
+          throw new Error("No concrete Roadmap Tag configured. Set a Roadmap Tag (e.g. Roadmap) in extension Settings or switch Mark Mode.");
+        }
+        var tagPhid = await findProjectPhidByName(call, tagName);
+        if (!tagPhid) {
+          throw new Error('Phabricator project tag "' + tagName + '" was not found. Create it in Phabricator or switch Mark Mode in Settings.');
+        }
         await call("maniphest.edit", {
           objectIdentifier: mr.phid,
-          transactions: [{ type: "description", value: appendTriggerLine(curD, graph.pattern) }]
+          transactions: [{ type: "projects.add", value: [tagPhid] }]
+        });
+      } else {
+        var qRes = await call("maniphest.query", { ids: [Number(payload.taskId)] });
+        var qObj = qRes && qRes[mr.phid] ? qRes[mr.phid] : null;
+        var curD = qObj ? String(qObj.description || "") : "";
+        if (!hasTrigger(curD)) {
+          await call("maniphest.edit", {
+            objectIdentifier: mr.phid,
+            transactions: [{ type: "description", value: appendTriggerLine(curD, graph.pattern) }]
+          });
+        }
+      }
+    } else if (action === "unmarkRoadmap") {
+      var um = taskById[payload.taskId];
+      if (!um) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      if (options.pinnedTaskIds[String(um.id)] && typeof options.onPinTask === "function") {
+        await options.onPinTask(um.id, null);
+        delete options.pinnedTaskIds[String(um.id)];
+      }
+      if (um.roadmapTagPhids && um.roadmapTagPhids.length) {
+        await call("maniphest.edit", {
+          objectIdentifier: um.phid,
+          transactions: [{ type: "projects.remove", value: um.roadmapTagPhids }]
         });
       }
     } else if (action === "close") {
@@ -1896,10 +2185,26 @@
       var title = String(payload.title || "").trim();
       if (!title) { throw new Error("Title is required."); }
       var desc = String(payload.description || "");
-      if (payload.asRoadmap && !hasTrigger(desc)) {
-        desc = appendTriggerLine(desc, graph.pattern);
-      }
+      var createMarkMode = normalizeMarkMode(options.roadmapMarkMode, typeof options.onPinTask === "function");
+      var pinCreated = false;
       var projAdds = [graph.projectPHID];
+      if (payload.asRoadmap) {
+        if (createMarkMode === "pin" && typeof options.onPinTask === "function") {
+          pinCreated = true;
+        } else if (createMarkMode === "tag") {
+          var createTagName = firstConcreteTag(options.roadmapTags);
+          if (!createTagName) {
+            throw new Error("No concrete Roadmap Tag configured. Set a Roadmap Tag in extension Settings or switch Mark Mode.");
+          }
+          var createTagPhid = await findProjectPhidByName(call, createTagName);
+          if (!createTagPhid) {
+            throw new Error('Phabricator project tag "' + createTagName + '" was not found. Create it in Phabricator or switch Mark Mode in Settings.');
+          }
+          projAdds.push(createTagPhid);
+        } else if (!hasTrigger(desc)) {
+          desc = appendTriggerLine(desc, graph.pattern);
+        }
+      }
       if (payload.release) {
         for (var rj = 0; rj < graph.releases.length; rj++) {
           if (graph.releases[rj].name === payload.release) {
@@ -1925,6 +2230,10 @@
       var created = await call("maniphest.edit", { transactions: cTxns });
       if (created && created.object && created.object.id) {
         createdId = Number(created.object.id);
+        if (pinCreated) {
+          await options.onPinTask(createdId, true);
+          options.pinnedTaskIds[String(createdId)] = true;
+        }
       }
     } else {
       throw new Error("Unsupported action: " + action);
@@ -1932,6 +2241,166 @@
 
     var fresh = await loadWorkboardGraph(call, projectId, options);
     return { graph: fresh, createdId: createdId };
+  }
+
+  function shellQuoteSingle(val) {
+    return "'" + String(val || "").replace(/'/g, "'\\''") + "'";
+  }
+
+  function buildServerConfigCommands(profile, extraTagName) {
+    var cmds = [];
+    var pats = parsePatternList(profile && profile.patterns);
+    if (pats.length) {
+      cmds.push("./bin/config set roadmap.release-pattern " + shellQuoteSingle(pats[0]));
+    }
+    var tags = parseTagPatternList(profile && profile.roadmapTags);
+    if (extraTagName && tags.map(function (t) { return t.toLowerCase(); }).indexOf(String(extraTagName).toLowerCase()) === -1) {
+      tags.push(String(extraTagName).trim());
+    }
+    if (tags.length) {
+      cmds.push("./bin/config set roadmap.roadmap-tags " + shellQuoteSingle(tags.join(", ")));
+    }
+    var df = String((profile && profile.daysField) || "").trim();
+    if (df && df.toLowerCase() !== "points") {
+      cmds.push("./bin/config set roadmap.days-field " + shellQuoteSingle(df));
+    }
+    return cmds;
+  }
+
+  async function migratePinnedTasksToPhabricator(call, taskIds, mode, options) {
+    var opts = options || {};
+    var ids = (Array.isArray(taskIds) ? taskIds : [])
+      .map(function (x) { return Number(x); })
+      .filter(function (x) { return isFinite(x) && x > 0; });
+    var result = { migrated: [], skipped: [], errors: [] };
+    if (!ids.length) {
+      return result;
+    }
+
+    var tagPhid = null;
+    if (mode === "tag") {
+      var tagName = String(opts.tagName || "").trim();
+      if (!tagName) {
+        throw new Error("Enter a Phabricator project tag name to apply (e.g. Roadmap).");
+      }
+      tagPhid = await findProjectPhidByName(call, tagName);
+      if (!tagPhid) {
+        throw new Error('Project tag "' + tagName + '" was not found on Phabricator. Create it in Phabricator Projects first.');
+      }
+    }
+
+    var queried = await call("maniphest.query", { ids: ids });
+    var byId = {};
+    Object.keys(queried || {}).forEach(function (phid) {
+      var t = queried[phid];
+      if (t && t.id) {
+        byId[Number(t.id)] = t;
+      }
+    });
+
+    for (var i = 0; i < ids.length; i++) {
+      var tid = ids[i];
+      var task = byId[tid];
+      if (!task || !task.phid) {
+        result.errors.push("T" + tid + ": not found or inaccessible");
+        continue;
+      }
+      try {
+        if (mode === "tag") {
+          var curProjs = Array.isArray(task.projectPHIDs) ? task.projectPHIDs : [];
+          if (curProjs.indexOf(tagPhid) !== -1) {
+            result.skipped.push(tid);
+            continue;
+          }
+          await call("maniphest.edit", {
+            objectIdentifier: task.phid,
+            transactions: [{ type: "projects.add", value: [tagPhid] }]
+          });
+          result.migrated.push(tid);
+        } else {
+          var curDesc = String(task.description || "");
+          if (hasTrigger(curDesc)) {
+            result.skipped.push(tid);
+            continue;
+          }
+          await call("maniphest.edit", {
+            objectIdentifier: task.phid,
+            transactions: [{ type: "description", value: appendTriggerLine(curDesc, opts.pattern || null) }]
+          });
+          result.migrated.push(tid);
+        }
+      } catch (err) {
+        result.errors.push("T" + tid + ": " + (err && err.message ? err.message : String(err)));
+      }
+    }
+    return result;
+  }
+
+  async function migrateLocalCapacitiesToPhabricator(call, localCapMap) {
+    var names = Object.keys(localCapMap || {}).filter(function (k) {
+      var v = Number(localCapMap[k]);
+      return isFinite(v) && v > 0;
+    });
+    var result = { migrated: [], skipped: [], errors: [] };
+    if (!names.length) {
+      return result;
+    }
+
+    var projByName = {};
+    var capFieldKey = null;
+    var after = null;
+    for (var page = 0; page < 10; page++) {
+      var req = { limit: 100 };
+      if (after) { req.after = after; }
+      var res = await call("project.search", req);
+      var rows = (res && Array.isArray(res.data)) ? res.data : [];
+      for (var i = 0; i < rows.length; i++) {
+        var pr = rows[i];
+        var fields = (pr && pr.fields) || {};
+        if (fields.name && pr.phid) {
+          projByName[String(fields.name)] = pr;
+        }
+        Object.keys(fields).forEach(function (fk) {
+          if (fk.indexOf("custom.") === 0) {
+            var lfk = fk.toLowerCase();
+            if (lfk.indexOf("capacity") !== -1 || lfk.indexOf("fibonacci") !== -1) {
+              capFieldKey = fk;
+            }
+          }
+        });
+      }
+      if (!res || !res.cursor || !res.cursor.after) { break; }
+      after = res.cursor.after;
+    }
+
+    if (!capFieldKey) {
+      throw new Error("No custom capacity field (e.g. custom.roadmap.capacity) was found on Phabricator Projects. Add it in Phabricator Config -> projects.custom-field-definitions first.");
+    }
+
+    for (var j = 0; j < names.length; j++) {
+      var rname = names[j];
+      var prObj = projByName[rname];
+      if (!prObj) {
+        result.errors.push(rname + ": project not found");
+        continue;
+      }
+      var targetVal = Math.floor(Number(localCapMap[rname]));
+      var existing = Number(prObj.fields && prObj.fields[capFieldKey]);
+      if (isFinite(existing) && Math.floor(existing) === targetVal) {
+        result.skipped.push(rname);
+        continue;
+      }
+      try {
+        await call("project.edit", {
+          objectIdentifier: prObj.phid,
+          transactions: [{ type: capFieldKey, value: targetVal }]
+        });
+        result.migrated.push(rname);
+      } catch (err) {
+        result.errors.push(rname + ": " + (err && err.message ? err.message : String(err)));
+      }
+    }
+    return result;
   }
 
   var api = {
@@ -1950,6 +2419,10 @@
     parsePatternList: parsePatternList,
     parseTagPatternList: parseTagPatternList,
     matchesRoadmapTag: matchesRoadmapTag,
+    firstConcreteTag: firstConcreteTag,
+    normalizeMarkMode: normalizeMarkMode,
+    resolveEffortConfig: resolveEffortConfig,
+    discoverDaysConduitKey: discoverDaysConduitKey,
     pickReleasePattern: pickReleasePattern,
     autoDetectReleasePattern: autoDetectReleasePattern,
     priorityValue: priorityValue,
@@ -1961,7 +2434,10 @@
     computePreservedParents: computePreservedParents,
     applyMutation: applyMutation,
     applyWorkboardMutation: applyWorkboardMutation,
-    listActiveUsers: listActiveUsers
+    listActiveUsers: listActiveUsers,
+    buildServerConfigCommands: buildServerConfigCommands,
+    migratePinnedTasksToPhabricator: migratePinnedTasksToPhabricator,
+    migrateLocalCapacitiesToPhabricator: migrateLocalCapacitiesToPhabricator
   };
 
   if (typeof module !== "undefined" && module.exports) {

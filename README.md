@@ -213,13 +213,17 @@ If you cannot install the PHP extension on your company Phabricator server, use 
      - **Conduit API Token** (stored locally in Chrome extension storage; click **Test connection** to verify `Connected as @youruser`)
      - **Release Tag Patterns** (one per line, e.g. `2.#`, `Sprint-*`, `2.100,2.120,2.140` — the extension automatically picks whichever pattern matches each task tree)
      - Optional **Roadmap Tags** (comma-separated project tag names or globs, e.g. `Roadmap, Epic, Milestone-*` — tasks carrying any matching tag automatically get the **`ROADMAP`** badge on boards and auto-render when opened, without adding `RoadmapPhabricatorRender` to task descriptions)
-     - Optional **Custom Days Field** (auto-detected if blank)
+     - **“Mark as Roadmap” Action** — choose whether **Mark as Roadmap** and **+ New Roadmap** **Pin locally in Chrome** (default — zero edits to Phabricator descriptions), **Add first Roadmap Tag** (shared with teammates via Phabricator tags), or **Append `RoadmapPhabricatorRender`**
+     - Optional **Effort Field** — leave blank to auto-detect a `fibonacci` custom field and automatically fall back to Phabricator's built-in Maniphest **`Points`** on unmodified instances (or enter `points` explicitly, or a custom field key like `roadmap.fibonacci`)
    - Click **Save Profile**.
-4. **Use on Maniphest tasks (`/T123`) and Project Workboards (`/project/board/<id>/`):**
-   - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` (or carrying any configured **Roadmap Tag**) render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** a trigger or roadmap tag, click the extension toolbar icon and flip **Render roadmap** ON to embed the live board inline, remember that choice across reloads, and automatically mark that task with the **`ROADMAP`** badge on workboards and parent roadmaps — without adding any trigger text to the task description.
-   - **Workboards (`/project/board/<id>/`):** Click the injected **`Roadmap View`** button in the workboard action bar (or flip the switch in the extension toolbar popup) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills, 2-click inline `Assign` & `Set column`, `Set parent…`, `Mark as Roadmap`, `+ New Roadmap`, and scoped `+ Closed` loading.
-   - Every edit (drag-and-drop, `Shift + Drag`, inline `Assign`, `Set column`, `Set Fibonacci days`, `Create Task / Subtask / Roadmap`, `Enlarge`, `F11` fullscreen) writes straight to Phabricator via Conduit and refreshes live on `F5`.
-5. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
+4. **Use on Maniphest tasks (`/T123`), Workboards (`/project/board/<id>/`), and Project Overviews (`/project/view/<id>/`):**
+   - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` (or carrying any configured **Roadmap Tag**) render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** a trigger or roadmap tag, click the extension toolbar icon and flip **Render roadmap** ON (or visit `/T123#roadmap`) to embed the live board inline.
+   - **Workboards & Project Views (`/project/board/<id>/`, `/project/view/<id>/`):** Click the injected **`Roadmap View`** button (or flip the switch in the extension toolbar popup, or bookmark `/project/board/<id>/#roadmap`) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills, 2-click inline `Assign` & `Set column`, `Set parent…`, `Mark as Roadmap` / `Unmark Roadmap`, `Close as duplicate`, `+ New Roadmap`, local browser release capacity budgets when no server capacity custom field exists, and scoped `+ Closed` loading.
+   - Every edit (drag-and-drop, `Shift + Drag`, inline `Assign`, `Set column`, `Set Fibonacci days` / `Set Points`, `Create Task / Subtask / Roadmap`, `Enlarge`, `F11` fullscreen) writes straight to Phabricator via Conduit and refreshes live on `F5`.
+5. **Backup, share & migrate to the PHP server extension later (`options.html`):**
+   - Use **Export Settings (JSON)** / **Import Settings (JSON)** in Settings to share profiles, release patterns, Roadmap Tags, pins, and local capacities with teammates (**Conduit API tokens are never exported**).
+   - When your team later installs the PHP server extension, use **Migrate Local Chrome Settings to Phabricator Server** in Settings to copy ready-to-run `./bin/config set` commands (including `roadmap.roadmap-tags`, which renders tagged tasks inline on `/T<id>` with zero description triggers!) and batch-transfer your locally pinned roadmaps and local release capacities into Phabricator in one click.
+6. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
 
 ---
 
@@ -244,6 +248,12 @@ Configure your site-wide default release tag pattern (defaults to `Sprint-*`; al
 
 ```bash
 ./bin/config set roadmap.release-pattern "2.#"
+```
+
+*(Optional)* Configure **tag-triggered roadmap rendering** so any task carrying a matching project tag (e.g. `#Roadmap` or `#Epic`) automatically renders its inline Roadmap board on `/T<id>` and gets the `ROADMAP` badge without adding `RoadmapPhabricatorRender` to the description:
+
+```bash
+./bin/config set roadmap.roadmap-tags "Roadmap, Epic"
 ```
 
 Fibonacci days, deadlines, and release capacity are ordinary Maniphest/Project custom fields (the board still works without them). Inspect your existing config first (`bin/config set` replaces the entire value):

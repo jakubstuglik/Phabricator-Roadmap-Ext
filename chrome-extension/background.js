@@ -36,14 +36,16 @@ importScripts("conduit_graph.js");
       taskRender: {},
       taskPattern: {},
       boardRender: {},
-      boardPattern: {}
+      boardPattern: {},
+      localCapacities: {}
     });
     return {
       profiles: Array.isArray(data.profiles) ? data.profiles : [],
       taskRender: (data.taskRender && typeof data.taskRender === "object") ? data.taskRender : {},
       taskPattern: (data.taskPattern && typeof data.taskPattern === "object") ? data.taskPattern : {},
       boardRender: (data.boardRender && typeof data.boardRender === "object") ? data.boardRender : {},
-      boardPattern: (data.boardPattern && typeof data.boardPattern === "object") ? data.boardPattern : {}
+      boardPattern: (data.boardPattern && typeof data.boardPattern === "object") ? data.boardPattern : {},
+      localCapacities: (data.localCapacities && typeof data.localCapacities === "object") ? data.localCapacities : {}
     };
   }
 
@@ -70,6 +72,53 @@ importScripts("conduit_graph.js");
 
   function boardStorageKey(origin, boardId) {
     return origin + "#B" + Number(boardId);
+  }
+
+  function localCapacityStorageKey(origin, releaseName) {
+    return origin + "#CAP#" + String(releaseName || "");
+  }
+
+  function localCapacitiesForOrigin(localCapMap, origin) {
+    var out = {};
+    var prefix = origin + "#CAP#";
+    var keys = Object.keys(localCapMap || {});
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k.indexOf(prefix) === 0) {
+        var rname = k.slice(prefix.length);
+        var val = Number(localCapMap[k]);
+        if (rname && isFinite(val) && val > 0) {
+          out[rname] = Math.floor(val);
+        }
+      }
+    }
+    return out;
+  }
+
+  function makePinTaskCallback(origin) {
+    return async function (taskId, enabled) {
+      var st = await loadStore();
+      var k = taskStorageKey(origin, taskId);
+      if (enabled === null || enabled === undefined) {
+        delete st.taskRender[k];
+      } else {
+        st.taskRender[k] = !!enabled;
+      }
+      await chrome.storage.local.set({ taskRender: st.taskRender });
+    };
+  }
+
+  function makeSaveLocalCapacityCallback(origin) {
+    return async function (releaseName, days) {
+      var st = await loadStore();
+      var k = localCapacityStorageKey(origin, releaseName);
+      if (days === null || days === undefined || Number(days) <= 0) {
+        delete st.localCapacities[k];
+      } else {
+        st.localCapacities[k] = Math.floor(Number(days));
+      }
+      await chrome.storage.local.set({ localCapacities: st.localCapacities });
+    };
   }
 
   function pinnedTaskIdsForOrigin(taskRenderMap, origin) {
@@ -157,7 +206,7 @@ importScripts("conduit_graph.js");
     if (changeInfo.status !== "complete" || !tab || !tab.url) {
       return;
     }
-    if (!/\/T[1-9]\d*(?:[/?#]|$)/.test(tab.url) && !/\/project\/board\/[1-9]\d*(?:[/?#]|$)/.test(tab.url)) {
+    if (!/\/T[1-9]\d*(?:[/?#]|$)/.test(tab.url) && !/\/project\/(?:board|view)\/[1-9]\d*(?:[/?#]|$)/.test(tab.url)) {
       return;
     }
     loadStore().then(function (store) {
@@ -310,6 +359,9 @@ importScripts("conduit_graph.js");
         daysField: pb3.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(sb3.taskRender, origB3),
         roadmapTags: pb3.roadmapTags || [],
+        roadmapMarkMode: pb3.roadmapMarkMode || "pin",
+        localCapacities: localCapacitiesForOrigin(sb3.localCapacities, origB3),
+        onPinTask: makePinTaskCallback(origB3),
         closedReleases: Array.isArray(msg.closedReleases) ? msg.closedReleases : [],
         closedColumns: Array.isArray(msg.closedColumns) ? msg.closedColumns : []
       });
@@ -347,7 +399,11 @@ importScripts("conduit_graph.js");
         overridePattern: overridePatB4 || null,
         daysField: pb4.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(sb4.taskRender, origB4),
-        roadmapTags: pb4.roadmapTags || []
+        roadmapTags: pb4.roadmapTags || [],
+        roadmapMarkMode: pb4.roadmapMarkMode || "pin",
+        localCapacities: localCapacitiesForOrigin(sb4.localCapacities, origB4),
+        onPinTask: makePinTaskCallback(origB4),
+        onSaveLocalCapacity: makeSaveLocalCapacityCallback(origB4)
       });
       return {
         ok: true,
@@ -427,7 +483,10 @@ importScripts("conduit_graph.js");
         overridePattern: overridePat || msg.triggerPattern || null,
         daysField: msg.triggerDays || p3.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(s3.taskRender, orig3),
-        roadmapTags: p3.roadmapTags || []
+        roadmapTags: p3.roadmapTags || [],
+        roadmapMarkMode: p3.roadmapMarkMode || "pin",
+        localCapacities: localCapacitiesForOrigin(s3.localCapacities, orig3),
+        onPinTask: makePinTaskCallback(orig3)
       });
       return {
         ok: true,
@@ -454,13 +513,111 @@ importScripts("conduit_graph.js");
         overridePattern: overridePat4 || msg.triggerPattern || null,
         daysField: msg.triggerDays || p4.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(s4.taskRender, orig4),
-        roadmapTags: p4.roadmapTags || []
+        roadmapTags: p4.roadmapTags || [],
+        roadmapMarkMode: p4.roadmapMarkMode || "pin",
+        localCapacities: localCapacitiesForOrigin(s4.localCapacities, orig4),
+        onPinTask: makePinTaskCallback(orig4),
+        onSaveLocalCapacity: makeSaveLocalCapacityCallback(orig4)
       });
       return {
         ok: true,
         graph: res.graph,
         createdId: res.createdId
       };
+    }
+
+    if (type === "getMigrationSummary") {
+      var sm = await loadStore();
+      var pm = null;
+      for (var pi = 0; pi < sm.profiles.length; pi++) {
+        if (msg.profileId && sm.profiles[pi].id === msg.profileId) {
+          pm = sm.profiles[pi];
+          break;
+        }
+      }
+      if (!pm && msg.origin) {
+        pm = findProfileForUrl(sm.profiles, msg.origin);
+      }
+      if (!pm) {
+        throw new Error("Profile not found.");
+      }
+      var om = normalizeOrigin(pm.baseUrl);
+      var pinnedMap = pinnedTaskIdsForOrigin(sm.taskRender, om);
+      var pinnedIds = Object.keys(pinnedMap).map(function (x) { return Number(x); }).sort(function (a, b) { return a - b; });
+      var localCaps = localCapacitiesForOrigin(sm.localCapacities, om);
+      var primaryTag = RoadmapConduitGraph.firstConcreteTag(pm.roadmapTags);
+      return {
+        ok: true,
+        origin: om,
+        profileName: pm.name,
+        pinnedTaskIds: pinnedIds,
+        localCapacities: localCaps,
+        primaryRoadmapTag: primaryTag || "",
+        serverConfigCommands: RoadmapConduitGraph.buildServerConfigCommands(pm, msg.extraTagName || "")
+      };
+    }
+
+    if (type === "migratePinnedTasks") {
+      var sm2 = await loadStore();
+      var pm2 = null;
+      for (var pi2 = 0; pi2 < sm2.profiles.length; pi2++) {
+        if (sm2.profiles[pi2].id === msg.profileId) {
+          pm2 = sm2.profiles[pi2];
+          break;
+        }
+      }
+      if (!pm2 || !pm2.token) {
+        throw new Error("Profile or Conduit token missing.");
+      }
+      var origM2 = normalizeOrigin(pm2.baseUrl);
+      var baseM2 = normalizeBaseUrl(pm2.baseUrl);
+      var pinnedM2 = Object.keys(pinnedTaskIdsForOrigin(sm2.taskRender, origM2)).map(function (x) { return Number(x); });
+      var callM2 = RoadmapConduitGraph.makeConduitClient(baseM2, pm2.token);
+      var patsM2 = RoadmapConduitGraph.parsePatternList(pm2.patterns);
+      var migRes = await RoadmapConduitGraph.migratePinnedTasksToPhabricator(
+        callM2,
+        pinnedM2,
+        msg.mode === "trigger" ? "trigger" : "tag",
+        {
+          tagName: msg.tagName || "",
+          pattern: patsM2.length ? patsM2[0] : null
+        }
+      );
+      if (msg.clearLocalPins) {
+        var cleared = migRes.migrated.concat(migRes.skipped);
+        for (var ci = 0; ci < cleared.length; ci++) {
+          delete sm2.taskRender[taskStorageKey(origM2, cleared[ci])];
+        }
+        await chrome.storage.local.set({ taskRender: sm2.taskRender });
+      }
+      return { ok: true, result: migRes };
+    }
+
+    if (type === "migrateLocalCapacities") {
+      var sm3 = await loadStore();
+      var pm3 = null;
+      for (var pi3 = 0; pi3 < sm3.profiles.length; pi3++) {
+        if (sm3.profiles[pi3].id === msg.profileId) {
+          pm3 = sm3.profiles[pi3];
+          break;
+        }
+      }
+      if (!pm3 || !pm3.token) {
+        throw new Error("Profile or Conduit token missing.");
+      }
+      var origM3 = normalizeOrigin(pm3.baseUrl);
+      var baseM3 = normalizeBaseUrl(pm3.baseUrl);
+      var localCapsM3 = localCapacitiesForOrigin(sm3.localCapacities, origM3);
+      var callM3 = RoadmapConduitGraph.makeConduitClient(baseM3, pm3.token);
+      var capRes = await RoadmapConduitGraph.migrateLocalCapacitiesToPhabricator(callM3, localCapsM3);
+      if (msg.clearLocalCapacities) {
+        var clearedCaps = capRes.migrated.concat(capRes.skipped);
+        for (var cc = 0; cc < clearedCaps.length; cc++) {
+          delete sm3.localCapacities[localCapacityStorageKey(origM3, clearedCaps[cc])];
+        }
+        await chrome.storage.local.set({ localCapacities: sm3.localCapacities });
+      }
+      return { ok: true, result: capRes };
     }
 
     if (type === "listUsers") {

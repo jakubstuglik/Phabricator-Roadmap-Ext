@@ -546,6 +546,120 @@ def main():
                             page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 0,
                             "Popup toggle OFF unmounts Chrome extension workboard roadmap overlay cleanly",
                         )
+
+                        # 13. Bookmarkable #roadmap hash on /project/board/<wb_id>/#roadmap auto-mounts Roadmap View
+                        page.goto(f"{PHAB_URL}/project/board/{wb_id}/#roadmap", wait_until="networkidle")
+                        page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]', timeout=10000)
+                        hash_wb_frame = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').first.content_frame
+                        hash_wb_frame.locator("#rm-board .rm-card").first.wait_for(timeout=10000)
+                        t_assert(
+                            page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 1,
+                            f"Bookmarkable /project/board/{wb_id}/#roadmap URL hash auto-mounts Workboard Roadmap View",
+                        )
+
+                        # 13b. Context menu parity: Close as duplicate + Mark as Roadmap (pin mode) + Unmark Roadmap + Details copy
+                        pin_card = hash_wb_frame.locator('.rm-col[data-release="REL (2.120)"] .rm-card:not(.rm-roadmap)').first
+                        pin_card_id = int(pin_card.get_attribute("data-id"))
+                        pin_card.click(button="right")
+                        has_dup_item = hash_wb_frame.locator("#rm-menu button", has_text="Close as duplicate").count() == 1
+                        t_assert(has_dup_item, "Chrome extension context menu includes Close as duplicate")
+                        hash_wb_frame.locator("#rm-menu button", has_text="Mark as Roadmap").click()
+                        hash_wb_frame.locator(f'.rm-card[data-id="{pin_card_id}"] .rm-badge').wait_for(timeout=8000)
+                        # Verify Details panel uses generalized copy (not hardcoded RoadmapPhabricatorRender)
+                        hash_wb_frame.locator(f'.rm-card[data-id="{pin_card_id}"] button[title="Details"]').click()
+                        details_txt = hash_wb_frame.locator("#rm-panel").text_content() or ""
+                        t_assert(
+                            "pinned as a roadmap" in details_txt and "RoadmapPhabricatorRender" not in details_txt,
+                            f"Details panel reflects Chrome pin source cleanly (got {details_txt!r})",
+                        )
+                        hash_wb_frame.locator("#rm-panel button", has_text="Close").click()
+                        # Unmark Roadmap via context menu
+                        hash_wb_frame.locator(f'.rm-card[data-id="{pin_card_id}"]').click(button="right")
+                        has_unmark = hash_wb_frame.locator("#rm-menu button", has_text="Unmark Roadmap").count() == 1
+                        hash_wb_frame.locator("#rm-menu button", has_text="Unmark Roadmap").click()
+                        # Wait for the unmarkRoadmap mutation to finish persisting in chrome.storage.local
+                        sws[0].evaluate(
+                            """async ({ origin, taskId }) => {
+                                const k = origin + '#T' + taskId;
+                                for (let i = 0; i < 40; i++) {
+                                    const s = await chrome.storage.local.get({ taskRender: {} });
+                                    if (!s.taskRender[k]) return true;
+                                    await new Promise(r => setTimeout(r, 150));
+                                }
+                                return false;
+                            }""",
+                            {"origin": PHAB_URL, "taskId": pin_card_id},
+                        )
+                        t_assert(
+                            has_unmark and hash_wb_frame.locator(f'.rm-card[data-id="{pin_card_id}"] .rm-badge').count() == 0,
+                            f"Mark as Roadmap (pin mode) and Unmark Roadmap toggle ROADMAP badge cleanly on T{pin_card_id}",
+                        )
+
+                        # 14. /project/view/<wb_id>/ injects Roadmap View button & opens overlay cleanly
+                        page.goto(f"{PHAB_URL}/project/view/{wb_id}/", wait_until="networkidle")
+                        page.wait_for_selector("#rm-chrome-workboard-btn", timeout=8000)
+                        t_assert(
+                            page.locator("#rm-chrome-workboard-btn").is_visible(),
+                            f"Chrome extension injects Roadmap View button on /project/view/{wb_id}/",
+                        )
+                        page.click("#rm-chrome-workboard-btn")
+                        page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]', timeout=10000)
+                        t_assert(
+                            page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').count() == 1,
+                            f"Clicking Roadmap View on /project/view/{wb_id}/ mounts Workboard Roadmap overlay",
+                        )
+                        # Close overlay cleanly via <- Workboard inside the overlay
+                        pv_frame = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"][data-rm-workboard="1"]').first.content_frame
+                        pv_frame.locator(".rm-back-wb").wait_for(timeout=10000)
+                        pv_frame.locator(".rm-back-wb").click()
+                        page.wait_for_timeout(300)
+
+                    # 15. Bookmarkable /T<root_id>#roadmap hash auto-renders task roadmap even when unpinned
+                    page.goto(f"{PHAB_URL}/T{root_id}#roadmap", wait_until="networkidle")
+                    page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"]', timeout=8000)
+                    t_assert(
+                        page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').count() == 1,
+                        f"Bookmarkable /T{root_id}#roadmap hash auto-mounts task roadmap without altering pin state",
+                    )
+
+                    # 16. Options page: Migration summary + Token-free Export JSON & Import JSON roundtrip
+                    sws[0].evaluate(
+                        """async ({ origin, taskId }) => {
+                            const nextPins = {};
+                            nextPins[origin + '#T' + taskId] = true;
+                            const nextCaps = {};
+                            nextCaps[origin + '#CAP#Sprint-1'] = 21;
+                            await chrome.storage.local.set({
+                                taskRender: nextPins,
+                                localCapacities: nextCaps
+                            });
+                        }""",
+                        {"origin": PHAB_URL, "taskId": root_id},
+                    )
+                    opt2 = ctx.new_page()
+                    opt2.goto(f"chrome-extension://{ext_id}/options.html", wait_until="load")
+                    opt2.wait_for_function(
+                        "() => (document.getElementById('mig-pins-count').textContent || '') === '1'",
+                        timeout=6000,
+                    )
+                    mig_cmds = opt2.locator("#mig-commands").text_content() or ""
+                    mig_caps = opt2.locator("#mig-caps-count").text_content() or ""
+                    t_assert(
+                        "roadmap.release-pattern" in mig_cmds and mig_caps == "1",
+                        f"Migration card lists ./bin/config commands, 1 pinned task, and 1 local capacity (cmds={mig_cmds!r}, caps={mig_caps!r})",
+                    )
+                    opt2.click("#btn-export-json")
+                    opt2.wait_for_function("() => !!window.__rmLastExportJson", timeout=4000)
+                    exported_raw = opt2.evaluate("() => window.__rmLastExportJson")
+                    exported_obj = json.loads(exported_raw)
+                    t_assert(
+                        token not in exported_raw
+                        and exported_obj.get("schemaVersion") == 1
+                        and len(exported_obj.get("profiles", [])) == 1
+                        and "token" not in exported_obj["profiles"][0],
+                        "Export Settings JSON strictly excludes Conduit API tokens while preserving profiles and local state",
+                    )
+                    opt2.close()
                 finally:
                     ctx.close()
     finally:

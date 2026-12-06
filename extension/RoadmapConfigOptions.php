@@ -50,14 +50,15 @@ final class RoadmapConfigOptions
         ->addExample('roadmap.fibonacci', pht('Use the roadmap.fibonacci custom field')),
       $this->newOption('roadmap.roadmap-tags', 'string', '')
         ->setLocked(false)
-        ->setSummary(pht('Optional project tags that mark tasks with the ROADMAP badge.'))
+        ->setSummary(pht('Optional project tags that render tasks as Roadmaps without description triggers.'))
         ->setDescription(
           pht(
             "Comma-separated list of Phabricator project tag names or globs ".
-            "(case-insensitive; supports `*`, `#`, `?`) that also mark tasks as ".
-            "roadmaps on boards even without a `RoadmapPhabricatorRender` line in ".
-            "the task description."))
-        ->addExample('Roadmap, Epic', pht('Mark tasks tagged Roadmap or Epic as roadmaps'))
+            "(case-insensitive; supports `*`, `#`, `?`). Tasks carrying any ".
+            "matching project tag automatically receive the ROADMAP badge on ".
+            "boards AND render their inline Roadmap board on /T<id> without ".
+            "needing a `RoadmapPhabricatorRender` line in the description."))
+        ->addExample('Roadmap, Epic', pht('Render tasks tagged Roadmap or Epic as roadmaps'))
         ->addExample('Epic-*, Milestone-*', pht('Match tag groups using wildcards')),
     );
   }

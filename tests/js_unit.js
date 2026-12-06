@@ -597,6 +597,210 @@ async function run() {
     assert.strictEqual(t203.hasRoadmap, false);
   });
 
+  await test("stock Phabricator fallback: built-in Points effort & local release capacities", async function () {
+    var edits = [];
+    var savedCaps = {};
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query" && params.ids) {
+        return {
+          "PHID-TASK-1": {
+            id: 1, phid: "PHID-TASK-1", title: "Stock Epic", status: "open", statusName: "Open",
+            isClosed: false, priority: "Normal", points: 5,
+            projectPHIDs: ["PHID-PROJ-S1"], dependsOnTaskPHIDs: ["PHID-TASK-2"],
+            auxiliary: {}, description: ""
+          }
+        };
+      }
+      if (method === "maniphest.query" && params.phids) {
+        return {
+          "PHID-TASK-2": {
+            id: 2, phid: "PHID-TASK-2", title: "Stock Child", status: "open", statusName: "Open",
+            isClosed: false, priority: "Normal", points: 3,
+            projectPHIDs: ["PHID-PROJ-S1"], dependsOnTaskPHIDs: [],
+            auxiliary: {}, description: ""
+          }
+        };
+      }
+      if (method === "project.query") {
+        return { data: { "PHID-PROJ-S1": { phid: "PHID-PROJ-S1", name: "Sprint-1" } } };
+      }
+      if (method === "project.search") {
+        // Stock Phabricator: NO custom.roadmap.capacity field at all!
+        return { data: [{ phid: "PHID-PROJ-S1", fields: { name: "Sprint-1" } }], cursor: { after: null } };
+      }
+      if (method === "user.query") { return []; }
+      if (method === "user.search") { return { data: [], cursor: { after: null } }; }
+      if (method === "maniphest.edit") {
+        edits.push(params);
+        return { object: { id: 2, phid: params.objectIdentifier } };
+      }
+      if (method === "project.edit") {
+        throw new Error("Should not call project.edit when server has no capacity field");
+      }
+      return {};
+    };
+
+    var g = await cg.loadRoadmapGraph(mockCall, 1, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      localCapacities: { "Sprint-1": 13 }
+    });
+    assert.strictEqual(g.daysLabel, "Points");
+    assert.strictEqual(g.daysUnit, "pts");
+    assert.strictEqual(g.conduit.daysField, "points");
+    assert.strictEqual(g.conduit.hasServerCapacityField, false);
+    assert.strictEqual(g.tasks.find(function (t) { return t.id === 2; }).fibonacci, 3);
+    assert.strictEqual(g.releases[0].capacity, 13);
+    assert.strictEqual(g.releases[0].capacitySource, "local");
+
+    await cg.applyMutation(mockCall, 1, { action: "taskDays", taskId: 2, days: 8 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"]
+    });
+    assert.deepStrictEqual(edits[0].transactions, [{ type: "points", value: 8 }]);
+
+    var capRes = await cg.applyMutation(mockCall, 1, { action: "capacity", release: "Sprint-1", days: 21 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      localCapacities: savedCaps,
+      onSaveLocalCapacity: async function (rel, days) { savedCaps[rel] = days; }
+    });
+    assert.strictEqual(savedCaps["Sprint-1"], 21);
+    assert.strictEqual(capRes.graph.releases[0].capacity, 21);
+  });
+
+  await test("roadmapMarkMode (pin / tag) + unmarkRoadmap + migration helpers", async function () {
+    var edits = [];
+    var pins = {};
+    var taskProjects = { "PHID-TASK-1": ["PHID-PROJ-S1"], "PHID-TASK-2": ["PHID-PROJ-S1"] };
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query") {
+        var all = {
+          "PHID-TASK-1": {
+            id: 1, phid: "PHID-TASK-1", title: "Root", status: "open", statusName: "Open",
+            isClosed: false, priority: "Normal", projectPHIDs: taskProjects["PHID-TASK-1"],
+            dependsOnTaskPHIDs: ["PHID-TASK-2"], auxiliary: {}, description: ""
+          },
+          "PHID-TASK-2": {
+            id: 2, phid: "PHID-TASK-2", title: "Child", status: "open", statusName: "Open",
+            isClosed: false, priority: "Normal", projectPHIDs: taskProjects["PHID-TASK-2"],
+            dependsOnTaskPHIDs: [], auxiliary: {}, description: "Plain desc"
+          }
+        };
+        if (params.ids) {
+          var out = {};
+          Object.keys(all).forEach(function (k) {
+            if (params.ids.indexOf(all[k].id) !== -1) { out[k] = all[k]; }
+          });
+          return out;
+        }
+        return { "PHID-TASK-2": all["PHID-TASK-2"] };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-S1": { phid: "PHID-PROJ-S1", name: "Sprint-1" },
+            "PHID-PROJ-RM": { phid: "PHID-PROJ-RM", name: "Roadmap" }
+          }
+        };
+      }
+      if (method === "project.search") {
+        if (params.constraints && params.constraints.name === "Roadmap") {
+          return { data: [{ phid: "PHID-PROJ-RM", fields: { name: "Roadmap" } }], cursor: { after: null } };
+        }
+        return {
+          data: [
+            { phid: "PHID-PROJ-S1", fields: { name: "Sprint-1", "custom.roadmap.capacity": null } },
+            { phid: "PHID-PROJ-RM", fields: { name: "Roadmap", "custom.roadmap.capacity": null } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "user.query") { return []; }
+      if (method === "user.search") { return { data: [], cursor: { after: null } }; }
+      if (method === "maniphest.edit") {
+        edits.push(params);
+        params.transactions.forEach(function (tx) {
+          if (tx.type === "projects.add") {
+            taskProjects[params.objectIdentifier] = taskProjects[params.objectIdentifier].concat(tx.value);
+          } else if (tx.type === "projects.remove") {
+            taskProjects[params.objectIdentifier] = taskProjects[params.objectIdentifier].filter(function (p) {
+              return tx.value.indexOf(p) === -1;
+            });
+          }
+        });
+        return { object: { phid: params.objectIdentifier } };
+      }
+      if (method === "project.edit") {
+        edits.push(params);
+        return { object: { phid: params.objectIdentifier } };
+      }
+      return {};
+    };
+
+    // 1. Mark mode = pin: pins locally with zero Conduit writes
+    var rPin = await cg.applyMutation(mockCall, 1, { action: "markRoadmap", taskId: 2 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      roadmapMarkMode: "pin",
+      pinnedTaskIds: pins,
+      onPinTask: async function (id, en) { if (en) { pins[String(id)] = true; } else { delete pins[String(id)]; } }
+    });
+    assert.strictEqual(edits.length, 0);
+    assert.strictEqual(pins["2"], true);
+    var t2Pin = rPin.graph.tasks.find(function (t) { return t.id === 2; });
+    assert.strictEqual(t2Pin.hasRoadmap, true);
+    assert.strictEqual(t2Pin.canUnmarkRoadmap, true);
+
+    // 2. Unmark Roadmap unpins cleanly
+    var rUnpin = await cg.applyMutation(mockCall, 1, { action: "unmarkRoadmap", taskId: 2 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      roadmapMarkMode: "pin",
+      pinnedTaskIds: pins,
+      onPinTask: async function (id, en) { if (en) { pins[String(id)] = true; } else { delete pins[String(id)]; } }
+    });
+    assert.strictEqual(pins["2"], undefined);
+    assert.strictEqual(rUnpin.graph.tasks.find(function (t) { return t.id === 2; }).hasRoadmap, false);
+
+    // 3. Mark mode = tag adds Roadmap tag via projects.add, and unmarkRoadmap removes it via projects.remove
+    var rTag = await cg.applyMutation(mockCall, 1, { action: "markRoadmap", taskId: 2 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      roadmapTags: ["Roadmap"],
+      roadmapMarkMode: "tag"
+    });
+    assert.deepStrictEqual(edits[0].transactions, [{ type: "projects.add", value: ["PHID-PROJ-RM"] }]);
+    assert.strictEqual(rTag.graph.tasks.find(function (t) { return t.id === 2; }).hasRoadmap, true);
+
+    await cg.applyMutation(mockCall, 1, { action: "unmarkRoadmap", taskId: 2 }, {
+      baseUrl: "https://phab.example",
+      patterns: ["Sprint-*"],
+      roadmapTags: ["Roadmap"],
+      roadmapMarkMode: "tag"
+    });
+    assert.deepStrictEqual(edits[1].transactions, [{ type: "projects.remove", value: ["PHID-PROJ-RM"] }]);
+
+    // 4. Migration helpers: server config commands + pinned tasks -> tag + local capacities -> project.edit
+    var cmds = cg.buildServerConfigCommands({
+      patterns: ["REL (2.#)"],
+      roadmapTags: ["Roadmap", "Epic-*"],
+      daysField: "roadmap.fibonacci"
+    });
+    assert.strictEqual(cmds.length, 3);
+    assert.ok(cmds[0].indexOf("roadmap.release-pattern 'REL (2.#)'") !== -1);
+    assert.ok(cmds[1].indexOf("roadmap.roadmap-tags 'Roadmap, Epic-*'") !== -1);
+    assert.ok(cmds[2].indexOf("roadmap.days-field 'roadmap.fibonacci'") !== -1);
+
+    var migPins = await cg.migratePinnedTasksToPhabricator(mockCall, [2], "tag", { tagName: "Roadmap" });
+    assert.deepStrictEqual(migPins.migrated, [2]);
+    assert.strictEqual(migPins.errors.length, 0);
+
+    var migCaps = await cg.migrateLocalCapacitiesToPhabricator(mockCall, { "Sprint-1": 21 });
+    assert.deepStrictEqual(migCaps.migrated, ["Sprint-1"]);
+    assert.strictEqual(migCaps.errors.length, 0);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }

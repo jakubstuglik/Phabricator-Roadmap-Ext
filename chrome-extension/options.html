@@ -13,7 +13,7 @@
       background: #f1f5f9;
     }
     .wrap {
-      max-width: 820px;
+      max-width: 840px;
       margin: 0 auto;
     }
     header {
@@ -38,9 +38,14 @@
       box-shadow: 0 1px 3px rgba(15, 23, 42, .06);
     }
     .card h2 {
-      margin: 0 0 14px;
+      margin: 0 0 10px;
       font-size: 16px;
       color: #0f172a;
+    }
+    .card-lead {
+      margin: 0 0 14px;
+      color: #475569;
+      font-size: 13px;
     }
     .profile-list {
       display: flex;
@@ -84,6 +89,10 @@
       background: #e2e8f0;
       color: #334155;
     }
+    .chip.warn {
+      background: #fef3c7;
+      color: #92400e;
+    }
     .profile-actions {
       display: flex;
       gap: 6px;
@@ -110,6 +119,7 @@
     .field input[type="text"],
     .field input[type="url"],
     .field input[type="password"],
+    .field select,
     .field textarea {
       width: 100%;
       padding: 8px 10px;
@@ -169,6 +179,7 @@
       cursor: pointer;
     }
     button:hover { background: #f1f5f9; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
     button.primary {
       background: #1d4e89;
       border-color: #1d4e89;
@@ -191,6 +202,44 @@
       color: #64748b;
       font-size: 13px;
       margin: 0;
+    }
+    .mig-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px;
+      background: #f8fafc;
+      margin-bottom: 12px;
+    }
+    .mig-box h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: #0f172a;
+    }
+    .mig-pre {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .inline-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin: 8px 0;
+    }
+    .inline-row select,
+    .inline-row input[type="text"] {
+      padding: 7px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      background: #fff;
     }
   </style>
 </head>
@@ -236,18 +285,32 @@
               Wildcards: <code>*</code> (any chars), <code>#</code> (digits), <code>?</code> (1 char), comma-list on one line (<code>2.100,2.120</code>), or legacy <code>/regex/</code>.
             </div>
           </div>
-          <div class="field full">
+          <div class="field">
             <label for="f-roadmap-tags">Roadmap Tags (optional)</label>
             <input type="text" id="f-roadmap-tags" placeholder="e.g. Roadmap, Epic, Milestone-*">
             <div class="hint">
-              Comma-separated Phabricator project tags (supports <code>*</code>, <code>#</code>, <code>?</code> wildcards, case-insensitive).
-              Tasks with any matching tag — or pinned ON via the toolbar popup — automatically receive the <strong>ROADMAP</strong> badge and auto-render when opened.
+              Comma-separated project tags (supports <code>*</code>, <code>#</code>, <code>?</code>, case-insensitive).
+              Matching tasks automatically receive the <strong>ROADMAP</strong> badge and auto-render on open.
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-mark-mode">&ldquo;Mark as Roadmap&rdquo; Action</label>
+            <select id="f-mark-mode">
+              <option value="pin">Pin locally in Chrome (no Phabricator edits)</option>
+              <option value="tag">Add first Roadmap Tag in Phabricator</option>
+              <option value="trigger">Append RoadmapPhabricatorRender to description</option>
+            </select>
+            <div class="hint">
+              Controls what <strong>Mark as Roadmap</strong> and <strong>+ New Roadmap</strong> do on boards.
             </div>
           </div>
           <div class="field full">
-            <label for="f-days">Custom Days Field (optional)</label>
-            <input type="text" id="f-days" placeholder="Auto-detect (e.g. roadmap.fibonacci)">
-            <div class="hint">Leave blank to auto-detect any custom field containing "fibonacci".</div>
+            <label for="f-days">Effort Field (optional)</label>
+            <input type="text" id="f-days" placeholder="Auto-detect (fibonacci custom field &rarr; built-in Points)">
+            <div class="hint">
+              Leave blank to auto-detect any custom field containing <code>fibonacci</code>, or fall back automatically to Phabricator&rsquo;s built-in <code>points</code> field.
+              Enter <code>points</code> to force built-in Maniphest Points, or a custom field key like <code>roadmap.fibonacci</code>.
+            </div>
           </div>
         </div>
         <div class="checks">
@@ -260,6 +323,76 @@
           <span id="form-status" class="status"></span>
         </div>
       </form>
+    </section>
+
+    <section class="card" id="migrate-card">
+      <h2>Migrate Local Chrome Settings to Phabricator Server</h2>
+      <p class="card-lead">
+        Started with the Chrome extension only and now installing the Phabricator PHP server extension for your whole team?
+        Transfer your locally pinned roadmaps, local release capacity budgets, and server config in one place.
+      </p>
+      <div id="mig-empty" class="empty">Add a Phabricator profile above to view migration options.</div>
+      <div id="mig-body" hidden>
+        <div class="field">
+          <label for="mig-profile">Target Profile</label>
+          <select id="mig-profile"></select>
+        </div>
+
+        <div class="mig-box">
+          <h3>1. Phabricator Server Config Commands</h3>
+          <div class="hint">Run these on your Phabricator server after copying the drop-in PHP extension files:</div>
+          <pre id="mig-commands" class="mig-pre"></pre>
+          <div class="btn-row">
+            <button type="button" id="btn-copy-cmds">Copy Commands</button>
+            <span id="mig-copy-status" class="status"></span>
+          </div>
+        </div>
+
+        <div class="mig-box">
+          <h3>2. Transfer Locally Pinned Roadmap Tasks (<span id="mig-pins-count">0</span>)</h3>
+          <div id="mig-pins-list" class="hint">No locally pinned tasks for this instance.</div>
+          <div class="inline-row">
+            <select id="mig-pin-mode">
+              <option value="tag">Add Roadmap Tag (recommended — zero description edits)</option>
+              <option value="trigger">Append RoadmapPhabricatorRender to description</option>
+            </select>
+            <input type="text" id="mig-tag-name" placeholder="Tag name (e.g. Roadmap)" value="Roadmap">
+          </div>
+          <div class="checks" style="margin:6px 0 10px;">
+            <label><input type="checkbox" id="mig-clear-pins"> Clear local Chrome pins after successful transfer</label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-mig-pins" class="primary">Transfer Pinned Tasks to Phabricator</button>
+            <span id="mig-pins-status" class="status"></span>
+          </div>
+        </div>
+
+        <div class="mig-box">
+          <h3>3. Transfer Local Release Capacities (<span id="mig-caps-count">0</span>)</h3>
+          <div id="mig-caps-list" class="hint">No local browser capacity budgets for this instance.</div>
+          <div class="checks" style="margin:6px 0 10px;">
+            <label><input type="checkbox" id="mig-clear-caps"> Clear local browser capacities after successful transfer</label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-mig-caps" class="primary">Transfer Capacities to Phabricator</button>
+            <span id="mig-caps-status" class="status"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="export-card">
+      <h2>Backup &amp; Share Extension Settings (JSON)</h2>
+      <p class="card-lead">
+        Export or import profiles, release patterns, Roadmap Tags, pinned tasks, and local capacities to share with teammates or back up your setup.
+        <strong>Conduit API tokens are never included in exports.</strong>
+      </p>
+      <div class="btn-row">
+        <button type="button" id="btn-export-json">Export Settings (JSON)</button>
+        <button type="button" id="btn-import-json">Import Settings (JSON)</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <span id="export-status" class="status"></span>
+      </div>
     </section>
   </div>
   <script src="conduit_graph.js"></script>

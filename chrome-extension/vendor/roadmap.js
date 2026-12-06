@@ -234,6 +234,28 @@
     return DATA.daysLabel || "Fibonacci days";
   }
 
+  function daysUnitShort() {
+    return DATA.daysUnit === "pts" ? "pts" : "d";
+  }
+
+  function daysUnitLong() {
+    return DATA.daysUnit === "pts" ? "pts" : "days";
+  }
+
+  function formatEffort(val) {
+    return DATA.daysUnit === "pts" ? (val + " pts") : (val + "d");
+  }
+
+  function releaseCapacitySource(name) {
+    var list = DATA.releases || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name) {
+        return list[i].capacitySource || "server";
+      }
+    }
+    return "server";
+  }
+
   function rootTask() {
     return taskById(DATA.rootId);
   }
@@ -1652,7 +1674,7 @@
     hr.appendChild(thOpen);
     var thTotal = document.createElement("th");
     thTotal.className = "num";
-    thTotal.textContent = "Total Days";
+    thTotal.textContent = DATA.daysUnit === "pts" ? "Total Points" : "Total Days";
     hr.appendChild(thTotal);
     for (i = 0; i < relCols.length; i++) {
       var thR = document.createElement("th");
@@ -1661,7 +1683,10 @@
       if (relCols[i].capacity) {
         var capSub = document.createElement("span");
         capSub.className = "rm-wl-cap";
-        capSub.textContent = "/" + relCols[i].capacity + "d";
+        capSub.textContent = "/" + formatEffort(relCols[i].capacity);
+        if (releaseCapacitySource(relCols[i].key) === "local") {
+          capSub.title = "Local browser capacity budget (saved in Chrome extension)";
+        }
         thR.appendChild(capSub);
       }
       hr.appendChild(thR);
@@ -1708,7 +1733,7 @@
 
         var tdDays = document.createElement("td");
         tdDays.className = "num rm-wl-strong";
-        tdDays.textContent = o.days + "d";
+        tdDays.textContent = formatEffort(o.days);
         if (o.unest > 0) {
           var uTag = document.createElement("span");
           uTag.className = "rm-wl-unest";
@@ -1735,7 +1760,7 @@
               td.className += " is-heavy";
             }
             var mainSpan = document.createElement("span");
-            mainSpan.textContent = cell.days ? (cell.days + "d") : "0d";
+            mainSpan.textContent = formatEffort(cell.days || 0);
             td.appendChild(mainSpan);
             if (cell.unest > 0) {
               var cu = document.createElement("span");
@@ -1771,7 +1796,7 @@
     fr.appendChild(ftOpen);
     var ftDays = document.createElement("th");
     ftDays.className = "num";
-    ftDays.textContent = grandDays + "d" + (grandUnest ? (" (+" + grandUnest + "?)") : "");
+    ftDays.textContent = formatEffort(grandDays) + (grandUnest ? (" (+" + grandUnest + "?)") : "");
     fr.appendChild(ftDays);
     for (i = 0; i < relCols.length; i++) {
       var colD = relCols[i];
@@ -1782,7 +1807,7 @@
       if (overAmt > 0) {
         ft.className += " is-over";
       }
-      ft.textContent = tot.days + "d" + (overAmt > 0 ? (" (+" + overAmt + "d)") : "");
+      ft.textContent = formatEffort(tot.days) + (overAmt > 0 ? (" (+" + formatEffort(overAmt) + ")") : "");
       fr.appendChild(ft);
     }
     tfoot.appendChild(fr);
@@ -2145,11 +2170,18 @@
     meta.className = "rm-col-meta";
     meta.textContent = (!release ? "Tasks with no matching tag \u00b7 " : "")
       + open + " open \u00b7 " + assigned
-      + (capacity ? " / " + capacity : "") + " days";
+      + (capacity ? " / " + capacity : "") + " " + daysUnitLong();
+    if (capacity && release && releaseCapacitySource(release) === "local") {
+      var locTag = document.createElement("span");
+      locTag.className = "rm-meta-pill";
+      locTag.textContent = "local";
+      locTag.title = "Release capacity saved locally in your Chrome extension";
+      meta.appendChild(locTag);
+    }
     if (over) {
       var overTag = document.createElement("span");
       overTag.className = "rm-over-tag";
-      overTag.textContent = "+" + (assigned - capacity) + "d over";
+      overTag.textContent = "+" + formatEffort(assigned - capacity) + " over";
       meta.appendChild(overTag);
     }
     if (unestimated > 0) {
@@ -2711,7 +2743,7 @@
         subBar.appendChild(subFill);
         var subTxt = document.createElement("span");
         subTxt.textContent = subStats.done + "/" + subStats.total
-          + (subStats.openDays ? " \u00b7 " + subStats.openDays + "d" : "");
+          + (subStats.openDays ? " \u00b7 " + formatEffort(subStats.openDays) : "");
         subEl.appendChild(subBar);
         subEl.appendChild(subTxt);
         card.appendChild(subEl);
@@ -2720,11 +2752,11 @@
     if (task.fibonacci) {
       var days = document.createElement("span");
       days.className = "rm-days" + (isLate(task) ? " rm-late" : "");
-      days.textContent = task.fibonacci + "d";
+      days.textContent = formatEffort(task.fibonacci);
       //<edit>
       if (canEdit() && !task.locked) {
         days.className += " is-editable";
-        days.title = "Click for quick Fibonacci days estimate";
+        days.title = "Click for quick " + daysLabel() + " estimate";
         days.addEventListener("mousedown", function (event) {
           event.stopPropagation();
         });
@@ -2742,8 +2774,8 @@
         var addDays = document.createElement("button");
         addDays.type = "button";
         addDays.className = "rm-days-add";
-        addDays.textContent = "+d";
-        addDays.title = "Quick-set Fibonacci days";
+        addDays.textContent = DATA.daysUnit === "pts" ? "+pts" : "+d";
+        addDays.title = "Quick-set " + daysLabel();
         addDays.addEventListener("mousedown", function (event) {
           event.stopPropagation();
         });
@@ -3086,6 +3118,10 @@
         addItem(iconRoadmap(), "Mark as Roadmap", function () {
           markTaskRoadmap(task);
         });
+      } else if (task.canUnmarkRoadmap && DATA.mode === "extension") {
+        addItem(iconRoadmap(), "Unmark Roadmap", function () {
+          unmarkTaskRoadmap(task);
+        });
       }
       addItem(iconEdit(), "Edit task", function () {
         editTask(task);
@@ -3141,9 +3177,19 @@
         closeTask(task);
       });
     }
-    if (task && !task.locked && task.status !== "duplicate" && DATA.mode === "phabricator") {
+    if (task && !task.locked && task.status !== "duplicate" && (DATA.mode === "phabricator" || DATA.mode === "extension")) {
       addItem(iconCopy(), "Close as duplicate", function () {
-        openPhabricator("/search/rel/task.close-as-duplicate/" + task.phid + "/");
+        if (DATA.mode === "phabricator") {
+          openPhabricator("/search/rel/task.close-as-duplicate/" + task.phid + "/");
+          return;
+        }
+        var base = (DATA.conduit && DATA.conduit.endpoint)
+          ? DATA.conduit.endpoint.replace(/\/+$/, "")
+          : "";
+        if (window.__rmExtensionBridge) {
+          window.__rmExtensionBridge.markEditOpened();
+        }
+        window.open(base + "/search/rel/task.close-as-duplicate/" + task.phid + "/", "roadmap-dup-" + task.id);
       });
     }
     if (task && task.monogram) {
@@ -3573,15 +3619,56 @@
     if (!task || task.hasRoadmap || task.locked) {
       return;
     }
+    var prevSources = Array.isArray(task.roadmapSources) ? task.roadmapSources.slice() : [];
+    var prevCan = !!task.canUnmarkRoadmap;
     task.hasRoadmap = true;
+    if (DATA.mode === "extension" && DATA.roadmapMarkMode === "pin") {
+      task.roadmapSources = prevSources.concat(["pin"]);
+      task.canUnmarkRoadmap = true;
+    } else if (DATA.mode === "extension" && DATA.roadmapMarkMode === "tag") {
+      task.roadmapSources = prevSources.concat(["tag"]);
+      task.canUnmarkRoadmap = true;
+    } else {
+      task.roadmapSources = prevSources.concat(["trigger"]);
+    }
     pendingFlash = task.id;
     render();
     window.setTimeout(function () { flashCard(task.id); }, 60);
     write({ action: "markRoadmap", taskId: task.id, pattern: DATA.pattern || "" }, function () {
       pendingFlash = 0;
       task.hasRoadmap = false;
+      task.roadmapSources = prevSources;
+      task.canUnmarkRoadmap = prevCan;
       render();
     });
+  }
+
+  function unmarkTaskRoadmap(task) {
+    if (!task || !task.hasRoadmap || task.locked) {
+      return;
+    }
+    var prevHas = task.hasRoadmap;
+    var prevCan = task.canUnmarkRoadmap;
+    task.hasRoadmap = false;
+    task.canUnmarkRoadmap = false;
+    render();
+    write({ action: "unmarkRoadmap", taskId: task.id }, function () {
+      task.hasRoadmap = prevHas;
+      task.canUnmarkRoadmap = prevCan;
+      render();
+    });
+  }
+
+  function roadmapMarkHint() {
+    if (DATA.mode === "extension") {
+      if (DATA.roadmapMarkMode === "pin") {
+        return " Mark as Roadmap (pins locally in Chrome extension)";
+      }
+      if (DATA.roadmapMarkMode === "tag" && DATA.primaryRoadmapTag) {
+        return " Mark as Roadmap (adds #" + DATA.primaryRoadmapTag + " tag)";
+      }
+    }
+    return " Mark as Roadmap (adds RoadmapPhabricatorRender trigger)";
   }
 
   function openPatternModal() {
@@ -3835,7 +3922,7 @@
     for (var fi = 0; fi < fibs.length; fi++) {
       var fo = document.createElement("option");
       fo.value = String(fibs[fi]);
-      fo.textContent = fibs[fi] + " days";
+      fo.textContent = fibs[fi] + " " + daysUnitLong();
       daysSelect.appendChild(fo);
     }
     wbRow(daysLabel(), daysSelect);
@@ -3846,7 +3933,7 @@
     rmCheck.type = "checkbox";
     rmCheck.checked = !!asRoadmap;
     rmCheckWrap.appendChild(rmCheck);
-    rmCheckWrap.appendChild(document.createTextNode(" Mark as Roadmap (adds RoadmapPhabricatorRender trigger)"));
+    rmCheckWrap.appendChild(document.createTextNode(roadmapMarkHint()));
     wbRow("Roadmap", rmCheckWrap);
 
     var descInput = document.createElement("textarea");
@@ -4208,7 +4295,7 @@
     for (i = 0; i < values.length; i++) {
       opt = document.createElement("option");
       opt.value = String(values[i]);
-      opt.textContent = values[i] + " days";
+      opt.textContent = values[i] + " " + daysUnitLong();
       if (values[i] === current) {
         opt.selected = true;
       }
@@ -4241,7 +4328,7 @@
         var b = document.createElement("button");
         b.type = "button";
         b.textContent = val === null ? "\u2014" : String(val);
-        b.title = val === null ? "Clear estimate" : (val + " days");
+        b.title = val === null ? "Clear estimate" : (val + " " + daysUnitLong());
         if (val === current) {
           b.className = "is-current";
         }
@@ -4279,32 +4366,53 @@
 
   function openCapacityModal(release) {
     var current = releaseCapacity(release);
+    var isLocalOnly = DATA.mode === "extension" && DATA.conduit && DATA.conduit.hasServerCapacityField === false;
     var body = document.createElement("div");
     var select = document.createElement("select");
     select.name = "days";
-    var values = [1, 2, 3, 5, 8, 13, 21, 34, 55];
+    if (isLocalOnly) {
+      var optClear = document.createElement("option");
+      optClear.value = "0";
+      optClear.textContent = "None (clear budget)";
+      if (!current) {
+        optClear.selected = true;
+      }
+      select.appendChild(optClear);
+    }
+    var values = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89];
     if (current && values.indexOf(Number(current)) === -1) {
       values.push(Number(current));
       values.sort(function (a, b) { return a - b; });
     }
-    var selected = current ? Number(current) : 13;
+    var selected = current ? Number(current) : (isLocalOnly ? 21 : 13);
     var i;
     var opt;
     for (i = 0; i < values.length; i++) {
       opt = document.createElement("option");
       opt.value = String(values[i]);
-      opt.textContent = values[i] + " days";
+      opt.textContent = values[i] + " " + daysUnitLong();
       if (values[i] === selected) {
         opt.selected = true;
       }
       select.appendChild(opt);
     }
     body.appendChild(modalField(daysLabel(), select));
+    if (isLocalOnly) {
+      var hint = document.createElement("div");
+      hint.className = "rm-modal-hint";
+      hint.style.cssText = "font-size:12px;color:#64748b;margin-top:6px;";
+      hint.textContent = "No server capacity field detected on Phabricator — budget is saved locally in your Chrome extension.";
+      body.appendChild(hint);
+    }
 
     openModal("Release " + release, body, "Save", function () {
       var days = parseInt(select.value, 10);
+      if (isLocalOnly && (!days || days < 1)) {
+        setReleaseCapacity(release, null);
+        return null;
+      }
       if (!days || days < 1) {
-        return "Choose a number of days.";
+        return "Choose a positive capacity budget.";
       }
       setReleaseCapacity(release, days);
       return null;
@@ -4419,7 +4527,7 @@
     for (var fi = 0; fi < fibs.length; fi++) {
       var fo = document.createElement("option");
       fo.value = String(fibs[fi]);
-      fo.textContent = fibs[fi] + " days";
+      fo.textContent = fibs[fi] + " " + daysUnitLong();
       daysSelect.appendChild(fo);
     }
     phabRow(daysLabel(), daysSelect);
@@ -4643,7 +4751,14 @@
       panel.appendChild(row("Last updated", formatUtcDay(task.dateModified) + " (" + ageLabel + ")"));
     }
     if (task.hasRoadmap) {
-      panel.appendChild(row("Nested roadmap", "This task has its own RoadmapPhabricatorRender. Its subtasks are on this board."));
+      var rmSources = Array.isArray(task.roadmapSources) ? task.roadmapSources : [];
+      var rmNote = "This task is marked as a roadmap. Its subtasks are on this board.";
+      if (rmSources.indexOf("pin") !== -1 && rmSources.indexOf("trigger") === -1 && rmSources.indexOf("tag") === -1) {
+        rmNote = "This task is pinned as a roadmap in your Chrome extension. Its subtasks are on this board.";
+      } else if (rmSources.indexOf("tag") !== -1 && rmSources.indexOf("trigger") === -1) {
+        rmNote = "This task is marked as a roadmap via a Roadmap Tag. Its subtasks are on this board.";
+      }
+      panel.appendChild(row("Nested roadmap", rmNote));
     }
     if (task.columnName) {
       panel.appendChild(row("Workboard column", task.columnName));
@@ -5387,6 +5502,20 @@
     DATA.rootId = graph.rootId;
     if (graph.daysLabel) {
       DATA.daysLabel = graph.daysLabel;
+    }
+    if (graph.daysUnit !== undefined) {
+      DATA.daysUnit = graph.daysUnit;
+    }
+    if (graph.roadmapMarkMode !== undefined) {
+      DATA.roadmapMarkMode = graph.roadmapMarkMode;
+    }
+    if (graph.primaryRoadmapTag !== undefined) {
+      DATA.primaryRoadmapTag = graph.primaryRoadmapTag;
+    }
+    if (graph.conduit && DATA.conduit) {
+      DATA.conduit.hasServerCapacityField = graph.conduit.hasServerCapacityField;
+      DATA.conduit.capacityField = graph.conduit.capacityField;
+      DATA.conduit.daysField = graph.conduit.daysField;
     }
     if (graph.users) {
       DATA.users = graph.users;
