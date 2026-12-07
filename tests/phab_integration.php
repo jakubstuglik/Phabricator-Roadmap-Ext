@@ -506,6 +506,44 @@ try {
       unset($env);
     }
   }
+
+  // --- 10. Single-task tags, statuses, setStatus, and roadmap.done-statuses carryover skip ---
+  $st_root = make_temp_task($actor, '[TEST] Status & Done-Status Root', "RoadmapPhabricatorRender releases:2.#\n");
+  $cleanup[] = $st_root;
+  RoadmapGraph::move($actor, $st_root->getID(), $st_root->getID(), '2.120');
+
+  $st_child_done = make_temp_task($actor, '[TEST] Soft-Closed Child', '');
+  $cleanup[] = $st_child_done;
+  RoadmapGraph::place($actor, $st_root->getID(), $st_child_done->getID(), $st_root->getID(), '2.110');
+  RoadmapGraph::setStatus($actor, $st_child_done->getID(), 'progress');
+
+  $st_child_open = make_temp_task($actor, '[TEST] Open Carryover Child', '');
+  $cleanup[] = $st_child_open;
+  RoadmapGraph::place($actor, $st_root->getID(), $st_child_open->getID(), $st_root->getID(), '2.110');
+
+  $env2 = PhabricatorEnv::beginScopedEnv();
+  try {
+    $env2->overrideEnvConfig('roadmap.done-statuses', 'progress');
+    $st_graph = RoadmapGraph::load($actor, $st_root->getID());
+    t_assert(
+      !empty($st_graph['statuses'])
+        && is_array($st_graph['tags'])
+        && $st_graph['doneStatuses'] === array('progress'),
+      'RoadmapGraph::load exposes statuses, tags, and roadmap.done-statuses');
+
+    $after_carry = RoadmapGraph::carryover($actor, $st_root->getID(), '2.110', '2.120');
+    $by_id = array();
+    foreach ($after_carry['tasks'] as $tr) {
+      $by_id[$tr['id']] = $tr;
+    }
+    t_assert(
+      $by_id[$st_child_done->getID()]['status'] === 'progress'
+        && $by_id[$st_child_done->getID()]['releases'] === array('2.110')
+        && $by_id[$st_child_open->getID()]['releases'] === array('2.120'),
+      'setStatus updates task status and carryover skips tasks matching roadmap.done-statuses');
+  } finally {
+    unset($env2);
+  }
 } finally {
   destroy_tasks($cleanup);
 }

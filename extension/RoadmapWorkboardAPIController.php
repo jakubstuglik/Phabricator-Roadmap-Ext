@@ -65,6 +65,12 @@ final class RoadmapWorkboardAPIController extends PhabricatorController {
             (int)idx($payload, 'taskId'),
             idx($payload, 'ownerPHID'));
           $graph = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
+        } else if ($action === 'setStatus') {
+          RoadmapGraph::setStatus(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            idx($payload, 'status'));
+          $graph = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
         } else if ($action === 'setColumn') {
           RoadmapGraph::setColumn(
             $viewer,

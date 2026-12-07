@@ -13,6 +13,7 @@
   var roadmapTagsEl = document.getElementById("f-roadmap-tags");
   var markModeEl = document.getElementById("f-mark-mode");
   var daysEl = document.getElementById("f-days");
+  var doneStatusesEl = document.getElementById("f-done-statuses");
   var autoEl = document.getElementById("f-auto");
   var foldEl = document.getElementById("f-fold");
   var btnShowToken = document.getElementById("btn-show-token");
@@ -100,6 +101,7 @@
     roadmapTagsEl.value = "";
     markModeEl.value = "pin";
     daysEl.value = "";
+    doneStatusesEl.value = "";
     autoEl.checked = true;
     foldEl.checked = true;
     btnCancelEdit.hidden = true;
@@ -119,6 +121,9 @@
       : (profile.roadmapTags || "");
     markModeEl.value = profile.roadmapMarkMode || "pin";
     daysEl.value = profile.daysField || "";
+    doneStatusesEl.value = Array.isArray(profile.doneStatuses)
+      ? profile.doneStatuses.join(", ")
+      : (profile.doneStatuses || "");
     autoEl.checked = profile.autoRender !== false;
     foldEl.checked = profile.foldTimeline !== false;
     btnCancelEdit.hidden = false;
@@ -180,6 +185,13 @@
           rchip.className = "chip";
           rchip.textContent = "roadmap:" + rmTags.join(", ");
           chips.appendChild(rchip);
+        }
+        var doneSt = RoadmapConduitGraph.parseTagPatternList(prof.doneStatuses);
+        if (doneSt.length) {
+          var dsChip = document.createElement("span");
+          dsChip.className = "chip";
+          dsChip.textContent = "done:" + doneSt.join(", ");
+          chips.appendChild(dsChip);
         }
         var mchip = document.createElement("span");
         mchip.className = "chip";
@@ -341,6 +353,7 @@
     var token = tokenEl.value.trim();
     var parsedPatterns = RoadmapConduitGraph.parsePatternList(patternsEl.value);
     var parsedRoadmapTags = RoadmapConduitGraph.parseTagPatternList(roadmapTagsEl.value);
+    var parsedDoneStatuses = RoadmapConduitGraph.parseTagPatternList(doneStatusesEl.value);
     var markMode = markModeEl.value || "pin";
     var daysField = daysEl.value.trim();
 
@@ -374,6 +387,7 @@
       token: token,
       patterns: parsedPatterns,
       roadmapTags: parsedRoadmapTags,
+      doneStatuses: parsedDoneStatuses,
       roadmapMarkMode: markMode,
       daysField: daysField || "",
       autoRender: autoEl.checked,
@@ -382,8 +396,13 @@
     };
 
     var updated = false;
+    var entryOrigin = "";
+    try { entryOrigin = new URL(baseUrl).origin; } catch (eOrig) { entryOrigin = ""; }
     for (var i = 0; i < profiles.length; i++) {
-      if (profiles[i].id === id) {
+      var pOrig = "";
+      try { pOrig = new URL(profiles[i].baseUrl).origin; } catch (eP) { pOrig = ""; }
+      if (profiles[i].id === id || (!editIdEl.value && entryOrigin && pOrig === entryOrigin)) {
+        entry.id = profiles[i].id;
         profiles[i] = entry;
         updated = true;
         break;
@@ -484,6 +503,7 @@
         baseUrl: p.baseUrl || "",
         patterns: RoadmapConduitGraph.parsePatternList(p.patterns),
         roadmapTags: RoadmapConduitGraph.parseTagPatternList(p.roadmapTags),
+        doneStatuses: RoadmapConduitGraph.parseTagPatternList(p.doneStatuses),
         roadmapMarkMode: p.roadmapMarkMode || "pin",
         daysField: p.daysField || "",
         autoRender: p.autoRender !== false,
@@ -526,6 +546,7 @@
       var pats = RoadmapConduitGraph.parsePatternList(imp.patterns);
       if (!pats.length) { pats = ["Sprint-*"]; }
       var tags = RoadmapConduitGraph.parseTagPatternList(imp.roadmapTags);
+      var doneStImp = RoadmapConduitGraph.parseTagPatternList(imp.doneStatuses);
       var markMode = (imp.roadmapMarkMode === "pin" || imp.roadmapMarkMode === "tag" || imp.roadmapMarkMode === "trigger")
         ? imp.roadmapMarkMode
         : "pin";
@@ -547,6 +568,7 @@
           baseUrl: normUrl,
           patterns: pats,
           roadmapTags: tags,
+          doneStatuses: doneStImp,
           roadmapMarkMode: markMode,
           daysField: daysVal,
           autoRender: imp.autoRender !== false,
@@ -562,6 +584,7 @@
           token: "",
           patterns: pats,
           roadmapTags: tags,
+          doneStatuses: doneStImp,
           roadmapMarkMode: markMode,
           daysField: daysVal,
           autoRender: imp.autoRender !== false,

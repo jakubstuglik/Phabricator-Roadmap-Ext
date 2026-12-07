@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-07
+
+### Added
+- **Custom Status Badges & 2-Click Inline Status Picker (PHP Server Extension + Chrome Extension):**
+  - Every card now displays its live Maniphest status label (`task.statusName`) as a compact color-coded status pill (supporting arbitrary custom Phabricator statuses such as `Sprint`, `Doing`, `Onhold`, `Todeploy`, `Archived`, etc.).
+  - Clicking any editable card's status pill (or right-clicking → **Set status**) opens a 2-click inline Status popover populated from Phabricator's live status list (`ManiphestTaskStatus` / `maniphest.querystatuses`) and saves via `action: "setStatus"`.
+- **Soft-Closed / Done-for-Planning Statuses (`roadmap.done-statuses` & Chrome Profile Setting + 1-Click Toggle):**
+  - Configure open statuses that represent finished dev work (e.g. `todeploy`, `qa`) in Chrome extension Settings (`options.html`, included in JSON Export/Import & Migrate-to-Phabricator commands), via a **1-click `"Treat <status> as done for planning"` toggle** directly inside the card Status popover (Chrome extension mode), or via Phabricator Config (`roadmap.done-statuses`).
+  - Matching tasks render with muted grey text (**no strikethrough**), remain visible under `Open only`, count toward done progress (`0 open`), and are excluded from spillover risks, `⚠ Back dep`, stale alarms, and `↪ Move N to <current>` carryover.
+  - Saving Chrome profile settings automatically refreshes open configured Phabricator tabs live and updates existing same-origin profiles instead of creating duplicates.
+- **Project Tags on Single-Task Roadmaps with Smart Common-Tag Hiding:**
+  - Single-task roadmaps now load and display deduplicated non-release project tag pills on cards (and populate the **All tags** filter dropdown).
+  - Tags shared identically across every task on the roadmap are hidden by default to avoid noise, with a **`Show common tags (N)` / `Hide common tags (N)`** toggle button in the filter bar.
+- **Chrome Web Store Publishing Kit & Automated Workflow:**
+  - Added [PRIVACY.md](PRIVACY.md), copy-paste store listing & permission justifications in [docs/chrome-web-store/STORE_LISTING.md](docs/chrome-web-store/STORE_LISTING.md), demo screenshots & promo tile, and optional tag-triggered publishing workflow [.github/workflows/chrome-web-store.yml](.github/workflows/chrome-web-store.yml).
+
+### Fixed
+- **Dependency Direction, Breadcrumb Order & `⚠ Back dep` Risk Semantics (Shared Board UI):**
+  - Aligned cross-release arrows, `⚠ Back dep` badges, and live drag guardrails with Phabricator's real blocking model (where a **subtask blocks its parent**): a subtask finishing in an earlier or same release as its parent (`2.110 → 2.111`) now draws as a normal forward left-to-right arrow (`Subtask → Parent`), while an **open subtask scheduled later than its open parent** (`2.112` blocking `2.111`) is flagged as a crimson backward dependency.
+  - Closed and soft-closed subtasks/parents no longer trigger false `⚠ Back dep` risk alarms.
+  - Ordered cross-release card breadcrumbs as **`Prerequisite (Subtask) → [This task] → Dependent (Parent)`** so prerequisites appear on the left and dependent parents appear on the right, matching the blocking arrow direction.
+- **Release Windowing (`max 2 past` / `max 10 future`) & Viewport-Clamped `Set release` Picker:**
+  - Windowed board columns and release pickers (`Set release`, Create modals, Workboard `Current` selector, and `+ Closed`) around the current release to at most **2 past** and **10 future** releases — while always retaining any older release column that still has **open** tasks on the board.
+  - Re-clamped the `Set release` context menu inside the viewport after populating items (preventing bottom-of-screen overflow on instances with dozens of release projects), auto-scrolled to the current release, and added a **`Show all releases (N)…`** expander with live search input for legacy releases.
+- **Fast Prefix-Filtered Release Search & Custom Status Support (Chrome Extension):**
+  - `conduit_graph.js` now filters `project.search` by the release pattern's literal prefix (e.g. `2.` for `2.#`, `Sprint-` for `Sprint-*`) so large Phabricator instances with 1,000+ projects fetch all matching releases in a single Conduit call instead of paginating unrelated projects.
+  - Workboard mode now queries `maniphest.querystatuses` so custom closed statuses (such as `archived`) and custom open statuses (`sprint`, `todeploy`, etc.) are classified accurately instead of assuming stock Phabricator statuses.
+- **Built-in Maniphest Points Hydration on Single-Task Roadmaps (Chrome Extension + CLI):**
+  - Hydrated `points` via batched `maniphest.search` after `maniphest.query` tree crawls (since Phabricator's frozen `maniphest.query` endpoint omits the built-in `points` field), fixing points estimates disappearing immediately after saving on single-task roadmaps.
+  - Fixed header open-effort summary unit (`pts` vs `d`), wrapped card header badge rows on narrow columns, and normalized whitespace/hyphens/underscores in soft-closed status matching (so e.g. `To Deploy`, `to_deploy`, and `todeploy` all match `todeploy`).
+
 ## [1.5.0] - 2026-12-06
 
 ### Added

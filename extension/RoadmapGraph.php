@@ -131,9 +131,12 @@ final class RoadmapGraph {
 
     $days_label = null;
     $roadmap_tags = self::roadmapTagPatterns();
+    $done_statuses = self::doneStatuses();
+    $all_tags_set = array();
     $records = array();
     foreach ($tasks as $phid => $task) {
       $releases = array();
+      $tags = array();
       $has_roadmap_tag = false;
       foreach ($task->getProjectPHIDs() as $project_phid) {
         if (empty($project_names[$project_phid])) {
@@ -142,12 +145,18 @@ final class RoadmapGraph {
         $name = $project_names[$project_phid];
         if (roadmap_is_release_name($name, $pattern)) {
           $releases[] = $name;
+        } else {
+          if (!in_array($name, $tags, true)) {
+            $tags[] = $name;
+          }
+          $all_tags_set[$name] = true;
         }
         if ($roadmap_tags && roadmap_is_roadmap_tag($name, $roadmap_tags)) {
           $has_roadmap_tag = true;
         }
       }
       sort($releases, SORT_NATURAL);
+      sort($tags, SORT_NATURAL);
       $sub_ids = array();
       foreach (idx($children, $phid, array()) as $child_phid) {
         if (isset($tasks[$child_phid])) {
@@ -186,6 +195,7 @@ final class RoadmapGraph {
         'fibonacci' => $custom['fibonacci'],
         'hasRoadmap' => roadmap_has_trigger($description) || $has_roadmap_tag,
         'releases' => $releases,
+        'tags' => $tags,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,
         'uri' => PhabricatorEnv::getProductionURI('/T'.$task->getID()),
@@ -220,6 +230,7 @@ final class RoadmapGraph {
         'fibonacci' => null,
         'hasRoadmap' => false,
         'releases' => array(),
+        'tags' => array(),
         'subtaskIds' => array(),
         'parentIds' => $parent_ids,
         'uri' => PhabricatorEnv::getProductionURI('/T'.$id),
@@ -227,14 +238,78 @@ final class RoadmapGraph {
       );
     }
 
+    $all_tags = array_keys($all_tags_set);
+    sort($all_tags, SORT_NATURAL);
+
     return array(
       'rootId' => (int)$root->getID(),
       'tasks' => $records,
       'releases' => $release_projects,
+      'tags' => $all_tags,
       'users' => self::listActiveUsers($viewer),
+      'statuses' => self::listStatuses(),
+      'doneStatuses' => $done_statuses,
       'daysLabel' => $days_label ? $days_label : 'Fibonacci days',
       'truncated' => $truncated,
     );
+  }
+
+  public static function listStatuses() {
+    $map = ManiphestTaskStatus::getTaskStatusMap();
+    $out = array();
+    foreach ($map as $key => $name) {
+      $out[] = array(
+        'value' => (string)$key,
+        'name' => (string)$name,
+        'closed' => (bool)ManiphestTaskStatus::isClosedStatus($key),
+      );
+    }
+    return $out;
+  }
+
+  public static function setStatus(PhabricatorUser $viewer, $task_id, $status_key) {
+    $status_key = trim((string)$status_key);
+    $map = ManiphestTaskStatus::getTaskStatusMap();
+    if ($status_key === '' || !isset($map[$status_key])) {
+      throw new Exception(pht('Unknown status "%s".', $status_key));
+    }
+    $task = self::needTask($viewer, $task_id);
+    self::apply($viewer, $task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
+        ->setNewValue($status_key),
+    ));
+  }
+
+  public static function doneStatuses() {
+    self::triggerLib();
+    $configured = PhabricatorEnv::getEnvConfigIfExists('roadmap.done-statuses');
+    if (is_string($configured) && trim($configured) !== '') {
+      return roadmap_parse_tag_patterns($configured);
+    }
+    return array();
+  }
+
+  public static function isSoftClosedStatus($status, $status_name, array $done_statuses) {
+    if (!$done_statuses) {
+      return false;
+    }
+    $st = strtolower(trim((string)$status));
+    $nm = strtolower(trim((string)$status_name));
+    $st_norm = preg_replace('/[\s_-]+/', '', $st);
+    $nm_norm = preg_replace('/[\s_-]+/', '', $nm);
+    foreach ($done_statuses as $entry) {
+      $cand = strtolower(trim((string)$entry));
+      $cand_norm = preg_replace('/[\s_-]+/', '', $cand);
+      if ($cand !== '' && (
+        $cand === $st ||
+        $cand === $nm ||
+        ($cand_norm !== '' && ($cand_norm === $st_norm || $cand_norm === $nm_norm))
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public static function listActiveUsers(PhabricatorUser $viewer) {
@@ -396,9 +471,13 @@ final class RoadmapGraph {
     }
     $to_phid = $by_name[$to_release];
 
+    $done_statuses = self::doneStatuses();
     $move_ids = array();
     foreach ($graph['tasks'] as $rec) {
       if (!empty($rec['isRoot']) || !empty($rec['locked']) || !empty($rec['closed'])) {
+        continue;
+      }
+      if (self::isSoftClosedStatus(idx($rec, 'status'), idx($rec, 'statusName'), $done_statuses)) {
         continue;
       }
       $rels = !empty($rec['releases']) ? $rec['releases'] : array();

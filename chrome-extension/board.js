@@ -151,6 +151,14 @@
       }).then(function (resp) {
         return resp.users || [];
       });
+    },
+    toggleDoneStatus: function (statusKey, statusName) {
+      return sendBg({
+        type: "toggleDoneStatus",
+        origin: origin,
+        status: statusKey || "",
+        statusName: statusName || ""
+      });
     }
   };
 

@@ -660,6 +660,50 @@ def main():
                         "Export Settings JSON strictly excludes Conduit API tokens while preserving profiles and local state",
                     )
                     opt2.close()
+
+                    # 17. Options page -> Done-for-Planning statuses live-updates open board & persists across reload
+                    opt3 = ctx.new_page()
+                    opt3.goto(f"chrome-extension://{ext_id}/options.html", wait_until="load")
+                    opt3.locator('.profile-item button', has_text="Edit").first.click()
+                    opt3.fill("#f-done-statuses", "Open")
+                    opt3.click("#btn-save")
+                    opt3.wait_for_selector('.profile-item .chip:has-text("done:Open")', timeout=5000)
+                    opt3.close()
+
+                    # Already-open /T<root_id>#roadmap tab refreshes live on profile save
+                    sc_frame = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').first.content_frame
+                    sc_frame.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').wait_for(timeout=10000)
+                    t_assert(
+                        sc_frame.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 1,
+                        "Done-for-Planning status saved via options.html live-updates open board with .rm-soft-closed",
+                    )
+
+                    # And persists cleanly after a full page reload
+                    page.reload(wait_until="networkidle")
+                    page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"]', timeout=8000)
+                    sc_frame2 = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').first.content_frame
+                    sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').wait_for(timeout=10000)
+                    t_assert(
+                        sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 1,
+                        "Done-for-Planning status persists across full reload with .rm-soft-closed",
+                    )
+
+                    # 18. 1-click toggle inside Status popover unmarks and re-marks soft-closed status live
+                    sc_frame2.locator(f'.rm-card[data-id="{c1_id}"] .rm-status-pill').click()
+                    sc_frame2.locator('.rm-quick-toggle').wait_for(timeout=5000)
+                    sc_frame2.locator('.rm-quick-toggle').click()
+                    sc_frame2.locator(f'.rm-card[data-id="{c1_id}"]:not(.rm-soft-closed)').wait_for(timeout=8000)
+                    t_assert(
+                        sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 0,
+                        "Clicking 1-click soft-closed toggle in Status popover removes status from doneStatuses live",
+                    )
+                    sc_frame2.locator(f'.rm-card[data-id="{c1_id}"] .rm-status-pill').click()
+                    sc_frame2.locator('.rm-quick-toggle').click()
+                    sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').wait_for(timeout=8000)
+                    t_assert(
+                        sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 1,
+                        "Clicking 1-click soft-closed toggle again restores .rm-soft-closed live",
+                    )
                 finally:
                     ctx.close()
     finally:

@@ -317,7 +317,9 @@ final class RoadmapWorkboardGraph {
             $release_projects[] = $rp_rec;
           }
         } else {
-          $tags[] = $pname;
+          if (!in_array($pname, $tags, true)) {
+            $tags[] = $pname;
+          }
           $all_tags_set[$pname] = true;
         }
         if ($roadmap_tags && roadmap_is_roadmap_tag($pname, $roadmap_tags)) {
@@ -437,6 +439,8 @@ final class RoadmapWorkboardGraph {
       'columns' => $columns,
       'tags' => $all_tags,
       'users' => RoadmapGraph::listActiveUsers($viewer),
+      'statuses' => RoadmapGraph::listStatuses(),
+      'doneStatuses' => RoadmapGraph::doneStatuses(),
       'releases' => $release_projects,
       'tasks' => $records,
       'daysLabel' => $days_label ? $days_label : 'Fibonacci days',
@@ -581,8 +585,12 @@ final class RoadmapWorkboardGraph {
     if ($from_release === $to_release) {
       return $graph;
     }
+    $done_statuses = RoadmapGraph::doneStatuses();
     foreach ($graph['tasks'] as $rec) {
       if (!empty($rec['locked']) || !empty($rec['closed'])) {
+        continue;
+      }
+      if (RoadmapGraph::isSoftClosedStatus(idx($rec, 'status'), idx($rec, 'statusName'), $done_statuses)) {
         continue;
       }
       $rels = !empty($rec['releases']) ? $rec['releases'] : array();

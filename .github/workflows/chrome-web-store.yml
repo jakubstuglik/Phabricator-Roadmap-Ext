@@ -1,0 +1,116 @@
+name: Publish Chrome Extension to Chrome Web Store
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to package (defaults to chrome-extension/manifest.json version)'
+        required: false
+        type: string
+
+jobs:
+  publish-cws:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify shared vendor sync & package Chrome extension ZIP
+        id: pkg
+        run: |
+          python3 scripts/package.py --check
+          VER="${{ inputs.version }}"
+          if [ -z "$VER" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          fi
+          if [ -z "$VER" ]; then
+            VER=$(python3 -c "import json; print(json.load(open('chrome-extension/manifest.json'))['version'])")
+          fi
+          MANIFEST_VER=$(python3 -c "import json; print(json.load(open('chrome-extension/manifest.json'))['version'])")
+          if [ "$VER" != "$MANIFEST_VER" ]; then
+            echo "ERROR: Tag/input version ($VER) does not match chrome-extension/manifest.json version ($MANIFEST_VER)" >&2
+            exit 1
+          fi
+          python3 scripts/package.py --version "$VER"
+          echo "zip_path=dist/phabricator-roadmap-chrome-v${VER}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Check Chrome Web Store secrets
+        id: check_secrets
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          if [ -n "$CWS_EXTENSION_ID" ] && [ -n "$CWS_CLIENT_ID" ] && [ -n "$CWS_CLIENT_SECRET" ] && [ -n "$CWS_REFRESH_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Chrome Web Store upload: configure CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, and CWS_REFRESH_TOKEN secrets to enable auto-publishing."
+          fi
+
+      - name: Upload & publish to Chrome Web Store
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          ZIP_PATH: ${{ steps.pkg.outputs.zip_path }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          token_body = urllib.parse.urlencode({
+              "client_id": os.environ["CWS_CLIENT_ID"],
+              "client_secret": os.environ["CWS_CLIENT_SECRET"],
+              "refresh_token": os.environ["CWS_REFRESH_TOKEN"],
+              "grant_type": "refresh_token",
+          }).encode("utf-8")
+          req = urllib.request.Request("https://oauth2.googleapis.com/token", data=token_body, method="POST")
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
+
+          ext_id = os.environ["CWS_EXTENSION_ID"]
+          zip_bytes = open(os.environ["ZIP_PATH"], "rb").read()
+          up_req = urllib.request.Request(
+              f"https://www.googleapis.com/upload/chromewebstore/v1.1/items/{ext_id}",
+              data=zip_bytes,
+              method="PUT",
+              headers={
+                  "Authorization": f"Bearer {access_token}",
+                  "x-goog-api-version": "2",
+                  "Content-Type": "application/zip",
+              },
+          )
+          with urllib.request.urlopen(up_req, timeout=60) as resp:
+              up_res = json.loads(resp.read().decode("utf-8"))
+          print("Upload response:", json.dumps(up_res, indent=2))
+          if up_res.get("uploadState") not in ("SUCCESS", "IN_PROGRESS"):
+              raise SystemExit(f"Upload failed: {up_res}")
+
+          pub_req = urllib.request.Request(
+              f"https://www.googleapis.com/chromewebstore/v1.1/items/{ext_id}/publish",
+              data=b"",
+              method="POST",
+              headers={
+                  "Authorization": f"Bearer {access_token}",
+                  "x-goog-api-version": "2",
+                  "Content-Length": "0",
+              },
+          )
+          with urllib.request.urlopen(pub_req, timeout=30) as resp:
+              pub_res = json.loads(resp.read().decode("utf-8"))
+          print("Publish response:", json.dumps(pub_res, indent=2))
+          PY

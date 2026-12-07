@@ -60,6 +60,19 @@ final class RoadmapConfigOptions
             "needing a `RoadmapPhabricatorRender` line in the description."))
         ->addExample('Roadmap, Epic', pht('Render tasks tagged Roadmap or Epic as roadmaps'))
         ->addExample('Epic-*, Milestone-*', pht('Match tag groups using wildcards')),
+      $this->newOption('roadmap.done-statuses', 'string', '')
+        ->setLocked(false)
+        ->setSummary(pht('Optional open task statuses treated as done for roadmap planning (e.g. todeploy).'))
+        ->setDescription(
+          pht(
+            "Comma-separated list of Maniphest status keys or display names ".
+            "(case-insensitive, e.g. `todeploy, qa`) that are technically open ".
+            "in Phabricator but represent completed dev work for roadmap planning.\n\n".
+            "Matching tasks render dimmed without strikethrough, stay visible under ".
+            "`Open only`, count toward done progress, and are excluded from spillover ".
+            "risks and `Move to <current>` carryover."))
+        ->addExample('todeploy', pht('Treat Todeploy tasks as done for planning'))
+        ->addExample('todeploy, qa', pht('Treat Todeploy and QA statuses as done for planning')),
     );
   }
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Phabricator Roadmap",
-  "version": "1.5.0",
-  "description": "Embeds live interactive release roadmap boards inside Phabricator Maniphest tasks and Project Workboards using the Conduit API — no server extension required.",
+  "version": "1.6.0",
+  "description": "Embeds interactive release roadmap boards inside Phabricator tasks and Workboards via Conduit API — zero server install.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

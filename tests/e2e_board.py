@@ -670,20 +670,54 @@ def run_standalone_tests(browser):
     # 3l. v2.0 Productivity features: health progress, search/filter auto-unfold, inline Fibonacci popover,
     #     compact density, backward dependency detection (crimson dashed wire + badge + drag guardrail), and + Add task footer.
     data_v2 = sample_fixture_data(editable=True)
-    # Create a backward dependency: T12 (2.130, open) is parent of T14 (2.120, open, unestimated!)
-    # Also push 2.130 over capacity (capacity 13; T12 has 2 -> bump T12 to 21 so +8d over!)
+    # Create a real Phabricator backward dependency:
+    # T12 (parent, 2.120, open) is blocked by open subtask T14 scheduled LATER in 2.130 (unestimated!).
+    # Also add a CLOSED subtask T16 in 2.110 (and another closed subtask T17 in 2.130) to prove:
+    # - Subtask in earlier release (2.110 -> 2.120) is FORWARD (not a risk), and
+    # - Closed subtasks NEVER trigger Back dep alarms!
+    # Also push 2.130 over capacity (capacity 13; add an open 21d task in 2.130 -> +8d over!)
     for t in data_v2["tasks"]:
         if t["id"] == 12:
-            t["fibonacci"] = 21
-            t["subtaskIds"] = [14]
-    data_v2["tasks"].append({
-        "id": 14, "phid": "PHID-TASK-14", "monogram": "T14", "title": "Inverted Unestimated Child",
-        "status": "progress", "statusName": "In Progress", "closed": False, "owner": None,
-        "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
-        "dueEpoch": None, "fibonacci": None, "hasRoadmap": False,
-        "releases": ["2.120"], "subtaskIds": [], "parentIds": [12],
-        "uri": "https://phab.example/T14", "isRoot": False, "locked": False,
-    })
+            t["releases"] = ["2.120"]
+            t["fibonacci"] = 5
+            t["subtaskIds"] = [14, 16, 17]
+    data_v2["tasks"].extend([
+        {
+            "id": 14, "phid": "PHID-TASK-14", "monogram": "T14", "title": "Inverted Unestimated Blocker",
+            "status": "progress", "statusName": "In Progress", "closed": False, "owner": None,
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": None, "hasRoadmap": False,
+            "releases": ["2.130"], "subtaskIds": [], "parentIds": [12],
+            "uri": "https://phab.example/T14", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 16, "phid": "PHID-TASK-16", "monogram": "T16", "title": "Earlier Shipped Blocker",
+            "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
+            "releases": ["2.110"], "subtaskIds": [], "parentIds": [12],
+            "uri": "https://phab.example/T16", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 17, "phid": "PHID-TASK-17", "monogram": "T17", "title": "Closed Later Subtask",
+            "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": None, "hasRoadmap": False,
+            "releases": ["2.130"], "subtaskIds": [], "parentIds": [12],
+            "uri": "https://phab.example/T17", "isRoot": False, "locked": False,
+        },
+        {
+            "id": 18, "phid": "PHID-TASK-18", "monogram": "T18", "title": "Heavy 2130 Feature",
+            "status": "open", "statusName": "Open", "closed": False, "owner": "bob",
+            "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
+            "dueEpoch": None, "fibonacci": 21, "hasRoadmap": False,
+            "releases": ["2.130"], "subtaskIds": [], "parentIds": [1],
+            "uri": "https://phab.example/T18", "isRoot": False, "locked": False,
+        },
+    ])
+    for t in data_v2["tasks"]:
+        if t["id"] == 1:
+            t["subtaskIds"].append(18)
     # Also add an open spillover risk task inside folded past release 2.110 (35 days stale!)
     data_v2["tasks"].append({
         "id": 15, "phid": "PHID-TASK-15", "monogram": "T15", "title": "Past Release Spillover",
@@ -709,8 +743,8 @@ def run_standalone_tests(browser):
         "Over-capacity release band 2.130 shows +8d over warning",
     )
     t_assert(
-        page.locator('.rm-col[data-release="2.120"] .rm-meta-pill', has_text="1 unest.").count() == 1,
-        "Release band 2.120 shows clickable 1 unest. pill",
+        page.locator('.rm-col[data-release="2.130"] .rm-meta-pill', has_text="1 unest.").count() == 1,
+        "Release band 2.130 shows clickable 1 unest. pill",
     )
     t_assert(
         page.locator('.rm-card[data-id="12"] .rm-subprog').count() == 1,
@@ -723,8 +757,10 @@ def run_standalone_tests(browser):
     t_assert(
         page.locator('.rm-card[data-id="14"] .rm-back-badge').count() == 1
         and page.locator('.rm-card[data-id="12"] .rm-back-badge').count() == 1
-        and page.locator('#rm-wires path[data-wrong="1"]').count() >= 1,
-        "Backward cross-release dependency shows crimson dashed wire and Back dep badges on both tasks",
+        and page.locator('.rm-card[data-id="16"] .rm-back-badge').count() == 0
+        and page.locator('.rm-card[data-id="17"] .rm-back-badge').count() == 0
+        and page.locator('#rm-wires path[data-wrong="1"][data-from="14"][data-to="12"]').count() == 1,
+        "Backward dependency flags open blocker T14 (2.130) -> parent T12 (2.120) with crimson wire and ignores closed tasks",
     )
 
     # Search filter dims non-matches and Clear resets
@@ -837,11 +873,11 @@ def run_standalone_tests(browser):
         "Inline 2-click Fibonacci popover sets T14 to 8d",
     )
 
-    # Real-time backward-dependency drag guardrail: dragging T12 (which has child T14 in 2.120) into 2.130 warns
+    # Real-time backward-dependency drag guardrail: dragging T12 (blocked by open T14 in 2.130) into 2.120 warns
     guardrail = page.evaluate(
         """() => {
         const src = document.querySelector('.rm-card[data-id="12"]');
-        const col = document.querySelector('.rm-col[data-release="2.130"]');
+        const col = document.querySelector('.rm-col[data-release="2.120"]');
         const stack = col.querySelector('.rm-cards');
         const sr = stack.getBoundingClientRect();
         const dt = new DataTransfer();
@@ -856,8 +892,8 @@ def run_standalone_tests(browser):
     }"""
     )
     t_assert(
-        guardrail["phWarn"] and guardrail["hintWarn"] and "Later than subtask T14" in guardrail["hintText"],
-        f"Dragging task into a release creating a backward dependency must warn in placeholder and hint (got {guardrail})",
+        guardrail["phWarn"] and guardrail["hintWarn"] and "Earlier than blocker T14" in guardrail["hintText"],
+        f"Dragging task into a release earlier than its open blocker must warn in placeholder and hint (got {guardrail})",
     )
 
     # Drag placeholder indicators: top-level concentric circle + label vs subtask anchor dot + SVG arrow + parent highlight
@@ -907,43 +943,43 @@ def run_standalone_tests(browser):
     data_sub["releases"].append({"name": "2.140", "phid": "PHID-PROJ-2140", "capacity": 13})
     data_sub["tasks"].extend([
         {
-            "id": 20, "phid": "PHID-TASK-20", "monogram": "T20", "title": "Subtree Root 2120",
+            "id": 20, "phid": "PHID-TASK-20", "monogram": "T20", "title": "Subtree Root 2130",
             "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
             "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
             "dueEpoch": None, "fibonacci": 3, "hasRoadmap": False,
-            "releases": ["2.120"], "subtaskIds": [21, 23, 24], "parentIds": [1],
+            "releases": ["2.130"], "subtaskIds": [21, 23, 24], "parentIds": [1],
             "uri": "https://phab.example/T20", "isRoot": False, "locked": False,
         },
         {
-            "id": 21, "phid": "PHID-TASK-21", "monogram": "T21", "title": "Open Child 2120",
+            "id": 21, "phid": "PHID-TASK-21", "monogram": "T21", "title": "Open Child 2130",
             "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
             "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
             "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
-            "releases": ["2.120"], "subtaskIds": [22], "parentIds": [20],
+            "releases": ["2.130"], "subtaskIds": [22], "parentIds": [20],
             "uri": "https://phab.example/T21", "isRoot": False, "locked": False,
         },
         {
-            "id": 22, "phid": "PHID-TASK-22", "monogram": "T22", "title": "Open Grandchild 2120",
+            "id": 22, "phid": "PHID-TASK-22", "monogram": "T22", "title": "Open Grandchild 2130",
             "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
             "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
             "dueEpoch": None, "fibonacci": 1, "hasRoadmap": False,
-            "releases": ["2.120"], "subtaskIds": [], "parentIds": [21],
+            "releases": ["2.130"], "subtaskIds": [], "parentIds": [21],
             "uri": "https://phab.example/T22", "isRoot": False, "locked": False,
         },
         {
-            "id": 23, "phid": "PHID-TASK-23", "monogram": "T23", "title": "Closed Child 2120",
+            "id": 23, "phid": "PHID-TASK-23", "monogram": "T23", "title": "Closed Child 2130",
             "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice",
             "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
             "dueEpoch": None, "fibonacci": 1, "hasRoadmap": False,
-            "releases": ["2.120"], "subtaskIds": [], "parentIds": [20],
+            "releases": ["2.130"], "subtaskIds": [], "parentIds": [20],
             "uri": "https://phab.example/T23", "isRoot": False, "locked": False,
         },
         {
-            "id": 24, "phid": "PHID-TASK-24", "monogram": "T24", "title": "Other Release Child 2140",
+            "id": 24, "phid": "PHID-TASK-24", "monogram": "T24", "title": "Earlier Blocker Child 2110",
             "status": "open", "statusName": "Open", "closed": False, "owner": "bob",
             "priority": "Normal", "priorityValue": 50, "points": None, "due": None,
             "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False,
-            "releases": ["2.140"], "subtaskIds": [], "parentIds": [20],
+            "releases": ["2.110"], "subtaskIds": [], "parentIds": [20],
             "uri": "https://phab.example/T24", "isRoot": False, "locked": False,
         },
     ])
@@ -958,12 +994,12 @@ def run_standalone_tests(browser):
     shift_check = page.evaluate(
         """() => {
         const src = document.querySelector('.rm-card[data-id="20"]');
-        const col2130 = document.querySelector('.rm-col[data-release="2.130"]');
-        const stack = col2130.querySelector('.rm-cards');
+        const col2120 = document.querySelector('.rm-col[data-release="2.120"]');
+        const stack = col2120.querySelector('.rm-cards');
         const sr = stack.getBoundingClientRect();
         const dt = new DataTransfer();
 
-        // Start drag WITHOUT Shift over 2.130 -> warns for T21, no stacked placeholder
+        // Start drag WITHOUT Shift into earlier release 2.120 -> warns for open blocker T21 still in 2.130, no stacked placeholder
         src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 400, clientY: 200, shiftKey: false }));
         stack.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: sr.left + 15, clientY: sr.bottom - 5, shiftKey: false }));
         const phBefore = document.querySelector('.rm-placeholder');
@@ -983,7 +1019,7 @@ def run_standalone_tests(browser):
         document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', shiftKey: false, bubbles: true }));
         const reverted = !phBefore.classList.contains('is-subtree');
 
-        // Re-engage Shift and DROP into 2.130
+        // Re-engage Shift and DROP into 2.120
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
         stack.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, shiftKey: true }));
         return { beforeStacked, beforeWarn, hintBefore, afterStacked, afterWarn, hasStacks, subBadge, hintAfter, reverted };
@@ -1002,29 +1038,29 @@ def run_standalone_tests(browser):
         and shift_check["reverted"],
         f"Live Shift toggle mid-drag must show 3-layer stacked placeholder, clear moving-child warning, and revert on release (got {shift_check})",
     )
-    # Unfold T20/T21 and Show all on 2.120 to verify exact post-drop releases
+    # Unfold T20/T21 and Show all on 2.130 + unfold 2.110 to verify exact post-drop releases
     page.locator("#rm-unfold").click()
     page.wait_for_timeout(420)
-    btn2120 = page.locator('.rm-col[data-release="2.120"] .rm-col-head .rm-text')
-    if btn2120.text_content().strip() == "Show all":
-        btn2120.click()
+    btn2130 = page.locator('.rm-col[data-release="2.130"] .rm-col-head .rm-text')
+    if btn2130.text_content().strip() == "Show all":
+        btn2130.click()
         page.wait_for_timeout(120)
     t_assert(
-        page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="20"]').count() == 1
-        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="21"]').count() == 1
-        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="22"]').count() == 1
-        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="23"]').count() == 1
-        and page.locator('.rm-col[data-release="2.140"] .rm-card[data-id="24"]').count() == 1,
-        "Shift+Drop must move T20 + open same-release descendants T21 & T22 to 2.130 while leaving closed T23 in 2.120 and T24 in 2.140",
+        page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="20"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="21"]').count() == 1
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="22"]').count() == 1
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="23"]').count() == 1
+        and page.locator('.rm-col[data-release="2.110"] .rm-card[data-id="24"]').count() == 1,
+        "Shift+Drop must move T20 + open same-release descendants T21 & T22 to 2.120 while leaving closed T23 in 2.130 and T24 in 2.110",
     )
 
-    # Real browser Shift-FIRST drag (hold Shift BEFORE mousedown -> move -> mouseup into 2.120) works despite Blink's native dragstart suppression!
-    card20_box = page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="20"]').bounding_box()
-    col2120_box = page.locator('.rm-col[data-release="2.120"] .rm-cards').bounding_box()
+    # Real browser Shift-FIRST drag (hold Shift BEFORE mousedown -> move -> mouseup into 2.130) works despite Blink's native dragstart suppression!
+    card20_box = page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="20"]').bounding_box()
+    col2130_box = page.locator('.rm-col[data-release="2.130"] .rm-cards').bounding_box()
     page.keyboard.down("Shift")
     page.mouse.move(card20_box["x"] + 90, card20_box["y"] + 30)
     page.mouse.down()
-    page.mouse.move(col2120_box["x"] + 25, col2120_box["y"] + col2120_box["height"] - 8, steps=8)
+    page.mouse.move(col2130_box["x"] + 25, col2130_box["y"] + col2130_box["height"] - 8, steps=8)
     page.wait_for_timeout(120)
     shift_first_mid = page.evaluate(
         """() => ({
@@ -1040,10 +1076,10 @@ def run_standalone_tests(browser):
         shift_first_mid["ghost"]
         and shift_first_mid["stacked"]
         and "+2 open subtasks" in shift_first_mid["badge"]
-        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="20"]').count() == 1
-        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="21"]').count() == 1
-        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="22"]').count() == 1,
-        f"Holding Shift BEFORE mousedown must start pointer-drag with stacked placeholder and move subtree back to 2.120 (got {shift_first_mid})",
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="20"]').count() == 1
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="21"]').count() == 1
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="22"]').count() == 1,
+        f"Holding Shift BEFORE mousedown must start pointer-drag with stacked placeholder and move subtree back to 2.130 (got {shift_first_mid})",
     )
 
     # Compact density mode & ? shortcut popover & + Add task footer button
@@ -1061,6 +1097,184 @@ def run_standalone_tests(browser):
     t_assert(
         len(opened_v2) >= 1 and "projects=PHID-PROJ-2130" in opened_v2[-1],
         f"Column + Add task footer button opens create form for 2.130 (got {opened_v2})",
+    )
+
+    # 3n. Release window [-2 past, +10 future] + viewport-clamped Set release picker with Show all releases
+    many_rels = [{"name": f"2.{n}", "phid": f"PHID-PROJ-2{n}", "capacity": 13} for n in range(85, 115)]
+    data_win = {
+        "mode": "conduit",
+        "rootId": 1,
+        "api": None,
+        "csrf": None,
+        "daysLabel": "Fibonacci days",
+        "conduit": {"endpoint": "https://phab.example", "token": "t", "capacityField": "custom.roadmap.capacity", "daysField": "custom.roadmap.fibonacci"},
+        "releases": many_rels,
+        "tasks": [
+            {"id": 1, "phid": "PHID-TASK-1", "monogram": "T1", "title": "Window Root", "status": "open", "statusName": "Open", "closed": False, "owner": "alice", "priority": "High", "priorityValue": 80, "points": None, "due": None, "dueEpoch": None, "fibonacci": None, "hasRoadmap": True, "releases": ["2.100"], "subtaskIds": [2, 3, 4], "parentIds": [], "uri": "https://phab.example/T1", "isRoot": True, "locked": False},
+            {"id": 2, "phid": "PHID-TASK-2", "monogram": "T2", "title": "Current Task", "status": "open", "statusName": "Open", "closed": False, "owner": "alice", "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None, "fibonacci": 3, "hasRoadmap": False, "releases": ["2.100"], "subtaskIds": [], "parentIds": [1], "uri": "https://phab.example/T2", "isRoot": False, "locked": False},
+            {"id": 3, "phid": "PHID-TASK-3", "monogram": "T3", "title": "Old Closed Task 2.85", "status": "resolved", "statusName": "Resolved", "closed": True, "owner": "alice", "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False, "releases": ["2.85"], "subtaskIds": [], "parentIds": [1], "uri": "https://phab.example/T3", "isRoot": False, "locked": False},
+            {"id": 4, "phid": "PHID-TASK-4", "monogram": "T4", "title": "Old Open Spillover 2.90", "status": "open", "statusName": "Open", "closed": False, "owner": "bob", "priority": "High", "priorityValue": 80, "points": None, "due": None, "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False, "releases": ["2.90"], "subtaskIds": [], "parentIds": [1], "uri": "https://phab.example/T4", "isRoot": False, "locked": False},
+        ],
+    }
+    page.reload()
+    page.set_content(build_fixture_html(data_win, editable=True))
+    page.wait_for_timeout(150)
+    # Board columns hide closed-only ancient 2.85 while retaining open-task spillover 2.90 + current 2.100
+    t_assert(
+        page.locator('.rm-col[data-release="2.85"]').count() == 0
+        and page.locator('.rm-col[data-release="2.90"]').count() == 1
+        and page.locator('.rm-col[data-release="2.100"]').count() == 1,
+        "Release window hides closed-only ancient releases (2.85) while retaining open-task releases (2.90) and current (2.100)",
+    )
+    # Open Set release menu -> capped at [-2, +10] (2.98..2.110 = 13 + No release + Show all = 15 buttons) and clamped inside viewport!
+    page.locator('.rm-card[data-id="2"]').click(button="right")
+    page.locator('#rm-menu button', has_text="Set release").click()
+    page.wait_for_timeout(100)
+    picker_info = page.evaluate(
+        """() => {
+        const m = document.getElementById('rm-menu');
+        const r = m.getBoundingClientRect();
+        const btns = Array.from(m.querySelectorAll('button')).map(b => b.textContent.trim());
+        return {
+            top: Math.round(r.top),
+            bottom: Math.round(r.bottom),
+            vh: window.innerHeight,
+            count: btns.length,
+            has298: btns.some(b => b.startsWith('2.98')),
+            has297: btns.some(b => b.startsWith('2.97')),
+            has2110: btns.some(b => b.startsWith('2.110')),
+            has2111: btns.some(b => b.startsWith('2.111')),
+            hasShowAll: btns.some(b => b.includes('Show all releases (30)'))
+        };
+    }"""
+    )
+    t_assert(
+        picker_info["top"] >= 0
+        and picker_info["bottom"] <= picker_info["vh"]
+        and picker_info["has298"] and not picker_info["has297"]
+        and picker_info["has2110"] and not picker_info["has2111"]
+        and picker_info["hasShowAll"],
+        f"Set release picker windows to [-2, +10] (2.98..2.110), stays inside viewport, and offers Show all releases (got {picker_info})",
+    )
+    # Clicking Show all releases reveals filter input and lets user find 2.85
+    page.locator('#rm-menu button', has_text="Show all releases").click()
+    page.wait_for_timeout(80)
+    page.locator('#rm-menu input[type="text"]').fill("2.85")
+    page.wait_for_timeout(60)
+    t_assert(
+        page.locator('#rm-menu button', has_text="2.85").count() == 1,
+        "Show all releases expands picker with live filter input finding older release 2.85",
+    )
+    page.keyboard.press("Escape")
+
+    # 3o. Breadcrumb flow (prerequisite -> [Self] -> parent), common-tag hiding + toggle,
+    #     custom status pills + 2-click inline status picker, and soft-closed (Todeploy) behavior!
+    data_v3 = {
+        "mode": "conduit",
+        "rootId": 1,
+        "api": None,
+        "csrf": None,
+        "daysLabel": "Points",
+        "daysUnit": "pts",
+        "statuses": [
+            {"value": "open", "name": "Open", "closed": False},
+            {"value": "sprint", "name": "Sprint", "closed": False},
+            {"value": "inprogress", "name": "Doing", "closed": False},
+            {"value": "todeploy", "name": "Todeploy", "closed": False},
+            {"value": "resolved", "name": "Done", "closed": True},
+        ],
+        "doneStatuses": ["todeploy"],
+        "conduit": {"endpoint": "https://phab.example", "token": "t", "capacityField": "custom.roadmap.capacity", "daysField": "points"},
+        "releases": [
+            {"name": "2.110", "phid": "PHID-PROJ-2110", "capacity": None},
+            {"name": "2.111", "phid": "PHID-PROJ-2111", "capacity": None},
+            {"name": "2.112", "phid": "PHID-PROJ-2112", "capacity": None},
+        ],
+        "tasks": [
+            {"id": 1, "phid": "PHID-TASK-1", "monogram": "T1", "title": "Root Epic", "status": "sprint", "statusName": "Sprint", "closed": False, "owner": "alice", "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None, "fibonacci": None, "hasRoadmap": True, "releases": ["2.112"], "tags": ["SharedA", "SharedB"], "subtaskIds": [2, 3], "parentIds": [], "uri": "https://phab.example/T1", "isRoot": True, "locked": False},
+            {"id": 2, "phid": "PHID-TASK-2", "monogram": "T2", "title": "Prerequisite Shipped", "status": "resolved", "statusName": "Done", "closed": True, "owner": "alice", "priority": "Normal", "priorityValue": 50, "points": 2, "due": None, "dueEpoch": None, "fibonacci": 2, "hasRoadmap": False, "releases": ["2.110"], "tags": ["SharedA", "SharedB"], "subtaskIds": [], "parentIds": [3], "uri": "https://phab.example/T2", "isRoot": False, "locked": False},
+            {"id": 3, "phid": "PHID-TASK-3", "monogram": "T3", "title": "Ready For Deploy Task", "status": "todeploy", "statusName": "Todeploy", "closed": False, "owner": "alice", "priority": "Normal", "priorityValue": 50, "points": 3, "due": None, "dueEpoch": None, "fibonacci": 3, "hasRoadmap": False, "releases": ["2.111"], "tags": ["SharedA", "SharedB", "UniqueTag"], "subtaskIds": [2], "parentIds": [1], "uri": "https://phab.example/T3", "isRoot": False, "locked": False},
+            {"id": 4, "phid": "PHID-TASK-4", "monogram": "T4", "title": "Active Sprint Task", "status": "sprint", "statusName": "Sprint", "closed": False, "owner": "bob", "priority": "High", "priorityValue": 80, "points": 5, "due": None, "dueEpoch": None, "fibonacci": 5, "hasRoadmap": False, "releases": ["2.112"], "tags": ["SharedA", "SharedB"], "subtaskIds": [], "parentIds": [1], "uri": "https://phab.example/T4", "isRoot": False, "locked": False},
+        ],
+    }
+    page.reload()
+    page.set_content(build_fixture_html(data_v3, editable=True))
+    page.wait_for_timeout(150)
+    install_edit_hooks()
+
+    # Unfold past 2.111 and 2.110 (with Show all on 2.110) so both T2 and T3 are visible
+    page.locator('.rm-col[data-release="2.111"] .rm-col-head .rm-chev').click()
+    page.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-chev').click()
+    page.wait_for_timeout(120)
+    page.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-text').click()
+    page.wait_for_timeout(120)
+
+    # 1. Breadcrumb direction: prerequisite T2 BEFORE [T3], and [T2] BEFORE dependent T3!
+    crumb_t3 = (page.locator('.rm-card[data-id="3"] .rm-crumb').text_content() or "").strip()
+    crumb_t2 = (page.locator('.rm-card[data-id="2"] .rm-crumb').text_content() or "").strip()
+    t_assert(
+        crumb_t3.startswith("T2") and crumb_t3.endswith("T3")
+        and crumb_t2.startswith("T2") and crumb_t2.endswith("T3"),
+        f"Breadcrumbs must show prerequisite -> [Self] -> dependent (T3={crumb_t3!r}, T2={crumb_t2!r})",
+    )
+
+    # 2. Soft-closed Todeploy behavior: visible under Open only, rm-soft-closed (grey, no line-through),
+    #    0 open in 2.111, NO Move to 2.112 button, and 0 risks!
+    soft_info = page.evaluate(
+        """() => {
+        const card = document.querySelector('.rm-card[data-id="3"]');
+        const title = card ? card.querySelector('.rm-title') : null;
+        const col2111 = document.querySelector('.rm-col[data-release="2.111"]');
+        return {
+            visible: !!card,
+            isSoftClosed: card ? card.classList.contains('rm-soft-closed') : false,
+            noStrike: title ? !getComputedStyle(title).textDecorationLine.includes('line-through') : false,
+            openDot: col2111 ? (col2111.querySelector('.rm-open-dot').textContent || '').trim() : '',
+            carryBtn: col2111 ? col2111.querySelectorAll('.rm-carry-btn').length : -1,
+            riskPill: document.querySelectorAll('#rm-health .rm-risk-pill').length,
+            healthText: (document.querySelector('#rm-health .rm-health-text') || {}).textContent || ''
+        };
+    }"""
+    )
+    t_assert(
+        soft_info["visible"]
+        and soft_info["isSoftClosed"]
+        and soft_info["noStrike"]
+        and soft_info["openDot"] == "0"
+        and soft_info["carryBtn"] == 0
+        and soft_info["riskPill"] == 0
+        and "2 / 3 done" in soft_info["healthText"],
+        f"Soft-closed Todeploy stays visible grey without strikethrough, counts as done (0 open, no Move to 2.112, 0 risks) (got {soft_info})",
+    )
+
+    # 3. Single-task tags hide common tags (SharedA, SharedB) by default, show UniqueTag, and toggle button reveals common tags!
+    t_assert(
+        page.locator('.rm-card[data-id="3"] .rm-tag-pill', has_text="UniqueTag").count() == 1
+        and page.locator('.rm-card[data-id="3"] .rm-tag-pill', has_text="SharedA").count() == 0
+        and "Show common tags (2)" in (page.locator("#rm-common-tags-btn").text_content() or ""),
+        "Single-task view hides common tags shared across all tasks while showing UniqueTag and toggle button",
+    )
+    page.locator("#rm-common-tags-btn").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator('.rm-card[data-id="4"] .rm-tag-pill', has_text="SharedA").count() == 1
+        and "Hide common tags (2)" in (page.locator("#rm-common-tags-btn").text_content() or ""),
+        "Clicking Show common tags reveals shared tags on every card",
+    )
+
+    # 4. Status pill displays custom statusName and clicking opens 2-click inline Status picker!
+    t_assert(
+        (page.locator('.rm-card[data-id="4"] .rm-status-pill').text_content() or "").strip() == "Sprint",
+        "Card displays custom status pill (Sprint)",
+    )
+    page.locator('.rm-card[data-id="4"] .rm-status-pill.is-editable').click()
+    page.wait_for_timeout(80)
+    page.locator(".rm-quick-pop .rm-quick-item", has_text="Todeploy").click()
+    page.wait_for_timeout(120)
+    t_assert(
+        (page.locator('.rm-card[data-id="4"] .rm-status-pill').text_content() or "").strip() == "Todeploy"
+        and page.locator('.rm-card[data-id="4"].rm-soft-closed').count() == 1,
+        "2-click inline Status picker changes T4 to Todeploy and applies soft-closed styling immediately",
     )
     ctx.close()
 

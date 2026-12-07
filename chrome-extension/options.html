@@ -304,12 +304,19 @@
               Controls what <strong>Mark as Roadmap</strong> and <strong>+ New Roadmap</strong> do on boards.
             </div>
           </div>
-          <div class="field full">
+          <div class="field">
             <label for="f-days">Effort Field (optional)</label>
             <input type="text" id="f-days" placeholder="Auto-detect (fibonacci custom field &rarr; built-in Points)">
             <div class="hint">
-              Leave blank to auto-detect any custom field containing <code>fibonacci</code>, or fall back automatically to Phabricator&rsquo;s built-in <code>points</code> field.
-              Enter <code>points</code> to force built-in Maniphest Points, or a custom field key like <code>roadmap.fibonacci</code>.
+              Leave blank to auto-detect a <code>fibonacci</code> custom field or fall back to built-in <code>points</code>.
+              Enter <code>points</code> or a custom field key like <code>roadmap.fibonacci</code>.
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-done-statuses">Done-for-Planning / Soft-Closed Statuses (optional)</label>
+            <input type="text" id="f-done-statuses" placeholder="e.g. todeploy, qa">
+            <div class="hint">
+              Comma-separated open status keys or names treated as dev-complete (grey text without strikethrough, excluded from spillover &amp; <code>Move to</code> carryover).
             </div>
           </div>
         </div>

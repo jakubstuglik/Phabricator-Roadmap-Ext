@@ -552,6 +552,206 @@
     return hasPinCallback ? "pin" : "trigger";
   }
 
+  function extractReleaseSearchPrefix(spec) {
+    var s = releasePatternOk(spec) ? String(spec).trim() : "";
+    if (!s || isRegexPattern(s)) {
+      return null;
+    }
+    var parts = s.split(",").map(function (p) { return p.trim(); }).filter(Boolean);
+    if (!parts.length) {
+      return null;
+    }
+    var literalPrefix = function (glob) {
+      var idx = glob.search(/[*#?]/);
+      return (idx === -1 ? glob : glob.slice(0, idx)).trim();
+    };
+    var pref = literalPrefix(parts[0]);
+    for (var i = 1; i < parts.length; i++) {
+      var next = literalPrefix(parts[i]);
+      var k = 0;
+      while (k < pref.length && k < next.length && pref.charAt(k) === next.charAt(k)) {
+        k++;
+      }
+      pref = pref.slice(0, k);
+    }
+    pref = pref.trim();
+    return pref.length >= 2 ? pref : null;
+  }
+
+  async function searchReleaseProjects(call, effectivePattern, projectsMap) {
+    var releasesMap = {};
+    var capacityFieldKey = "custom.roadmap.capacity";
+    var hasServerCapacityField = false;
+
+    async function runPass(nameConstraint, maxPages) {
+      var after = null;
+      var matchedAny = false;
+      for (var pg = 0; pg < maxPages; pg++) {
+        var req = { limit: 100 };
+        if (nameConstraint) {
+          req.constraints = { name: nameConstraint };
+        }
+        if (after) {
+          req.after = after;
+        }
+        var res = await call("project.search", req);
+        var rows = (res && Array.isArray(res.data)) ? res.data : [];
+        if (!rows.length) {
+          break;
+        }
+        for (var i = 0; i < rows.length; i++) {
+          var proj = rows[i];
+          if (!proj || !proj.phid || !proj.fields || !proj.fields.name) {
+            continue;
+          }
+          var pname = String(proj.fields.name);
+          if (projectsMap) {
+            projectsMap[proj.phid] = pname;
+          }
+          var fkeys = Object.keys(proj.fields);
+          for (var fka = 0; fka < fkeys.length; fka++) {
+            var keyA = fkeys[fka];
+            if (keyA.indexOf("custom.") === 0) {
+              var lkA = keyA.toLowerCase();
+              if (lkA.indexOf("capacity") !== -1 || lkA.indexOf("fibonacci") !== -1) {
+                hasServerCapacityField = true;
+                capacityFieldKey = keyA;
+              }
+            }
+          }
+          if (!isReleaseName(pname, effectivePattern)) {
+            continue;
+          }
+          matchedAny = true;
+          var cap = null;
+          for (var fk = 0; fk < fkeys.length; fk++) {
+            var key = fkeys[fk];
+            var lk = key.toLowerCase();
+            if (lk.indexOf("capacity") === -1 && lk.indexOf("fibonacci") === -1) {
+              continue;
+            }
+            if (key.indexOf("custom.") === 0) {
+              hasServerCapacityField = true;
+              capacityFieldKey = key;
+            }
+            var val = Number(proj.fields[key]);
+            if (isFinite(val) && val > 0) {
+              cap = Math.floor(val);
+              break;
+            }
+          }
+          releasesMap[pname] = {
+            name: pname,
+            phid: proj.phid,
+            capacity: cap,
+            capacitySource: cap !== null ? "server" : null
+          };
+        }
+        after = res && res.cursor && res.cursor.after ? res.cursor.after : null;
+        if (!after) {
+          break;
+        }
+      }
+      return matchedAny;
+    }
+
+    try {
+      var prefix = extractReleaseSearchPrefix(effectivePattern);
+      var hit = false;
+      if (prefix) {
+        hit = await runPass(prefix, 6);
+      }
+      if (!hit) {
+        await runPass(null, 10);
+      }
+    } catch (err) {
+      // Fallback cleanly to task-discovered release projects.
+    }
+
+    return {
+      releasesMap: releasesMap,
+      capacityFieldKey: capacityFieldKey,
+      hasServerCapacityField: hasServerCapacityField
+    };
+  }
+
+  async function queryTaskStatuses(call) {
+    var fallbackClosed = ["resolved", "wontfix", "invalid", "duplicate", "spite"];
+    var fallbackList = [
+      { value: "open", name: "Open", closed: false },
+      { value: "resolved", name: "Resolved", closed: true },
+      { value: "wontfix", name: "Wontfix", closed: true },
+      { value: "invalid", name: "Invalid", closed: true },
+      { value: "duplicate", name: "Duplicate", closed: true },
+      { value: "spite", name: "Spite", closed: true }
+    ];
+    try {
+      var res = await call("maniphest.querystatuses", {});
+      if (!res || typeof res !== "object") {
+        return { statuses: fallbackList, closedStatuses: fallbackClosed };
+      }
+      var rawClosed = res.closedStatuses;
+      var closedArr = Array.isArray(rawClosed)
+        ? rawClosed
+        : (rawClosed && typeof rawClosed === "object" ? Object.keys(rawClosed).map(function (k) { return rawClosed[k]; }) : []);
+      closedArr = closedArr.map(function (s) { return String(s || "").trim(); }).filter(Boolean);
+      if (!closedArr.length) {
+        closedArr = fallbackClosed.slice();
+      }
+      var closedSet = {};
+      for (var ci = 0; ci < closedArr.length; ci++) {
+        closedSet[closedArr[ci]] = true;
+      }
+      var statusMap = (res.statusMap && typeof res.statusMap === "object") ? res.statusMap : {};
+      var allOrder = Array.isArray(res.allStatuses) && res.allStatuses.length
+        ? res.allStatuses
+        : Object.keys(statusMap);
+      var out = [];
+      var seen = {};
+      for (var i = 0; i < allOrder.length; i++) {
+        var key = String(allOrder[i] || "").trim();
+        if (!key || seen[key]) {
+          continue;
+        }
+        seen[key] = true;
+        out.push({
+          value: key,
+          name: String(statusMap[key] || key),
+          closed: !!closedSet[key]
+        });
+      }
+      return {
+        statuses: out.length ? out : fallbackList,
+        closedStatuses: closedArr
+      };
+    } catch (err) {
+      return { statuses: fallbackList, closedStatuses: fallbackClosed };
+    }
+  }
+
+  function normStatusToken(s) {
+    return String(s || "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+  }
+
+  function isSoftClosedStatus(status, statusName, doneStatuses) {
+    var list = parseTagPatternList(doneStatuses);
+    if (!list.length) {
+      return false;
+    }
+    var st = String(status || "").trim().toLowerCase();
+    var nm = String(statusName || "").trim().toLowerCase();
+    var stNorm = normStatusToken(status);
+    var nmNorm = normStatusToken(statusName);
+    for (var i = 0; i < list.length; i++) {
+      var cand = list[i].toLowerCase();
+      var candNorm = normStatusToken(cand);
+      if (cand === st || cand === nm || (candNorm && (candNorm === stNorm || candNorm === nmNorm))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function findProjectPhidByName(call, name) {
     var target = String(name || "").trim();
     if (!target) {
@@ -806,76 +1006,11 @@
     );
     var daysField = (trigger && trigger.days) || (daysFieldOk(opts.daysField) ? opts.daysField : null);
 
-    // Fetch all release projects + capacity budgets via project.search
-    var releasesMap = {};
-    var hasServerCapacityField = false;
-    try {
-      var after = null;
-      var pages = 0;
-      while (pages < 10) {
-        pages++;
-        var pParams = { limit: 100 };
-        if (after) {
-          pParams.after = after;
-        }
-        var searchRes = await call("project.search", pParams);
-        var list = (searchRes && Array.isArray(searchRes.data)) ? searchRes.data : [];
-        if (!list.length) {
-          break;
-        }
-        for (var si = 0; si < list.length; si++) {
-          var proj = list[si];
-          if (!proj || !proj.phid || !proj.fields || !proj.fields.name) {
-            continue;
-          }
-          var pname = String(proj.fields.name);
-          projects[proj.phid] = pname;
-          var fkeysAll = Object.keys(proj.fields);
-          for (var fka = 0; fka < fkeysAll.length; fka++) {
-            var keyA = fkeysAll[fka];
-            if (keyA.indexOf("custom.") === 0) {
-              var lkA = keyA.toLowerCase();
-              if (lkA.indexOf("capacity") !== -1 || lkA.indexOf("fibonacci") !== -1) {
-                hasServerCapacityField = true;
-                capacityFieldKey = keyA;
-              }
-            }
-          }
-          if (!isReleaseName(pname, effectivePattern)) {
-            continue;
-          }
-          var cap = null;
-          for (var fk = 0; fk < fkeysAll.length; fk++) {
-            var key = fkeysAll[fk];
-            var lk = key.toLowerCase();
-            if (lk.indexOf("capacity") === -1 && lk.indexOf("fibonacci") === -1) {
-              continue;
-            }
-            if (key.indexOf("custom.") === 0) {
-              hasServerCapacityField = true;
-              capacityFieldKey = key;
-            }
-            var val = Number(proj.fields[key]);
-            if (isFinite(val) && val > 0) {
-              cap = Math.floor(val);
-              break;
-            }
-          }
-          releasesMap[pname] = {
-            name: pname,
-            phid: proj.phid,
-            capacity: cap,
-            capacitySource: cap !== null ? "server" : null
-          };
-        }
-        after = searchRes && searchRes.cursor && searchRes.cursor.after ? searchRes.cursor.after : null;
-        if (!after) {
-          break;
-        }
-      }
-    } catch (err) {
-      // Fallback to task-discovered projects below.
-    }
+    // Fetch all release projects + capacity budgets via prefix-filtered project.search
+    var relSearch = await searchReleaseProjects(call, effectivePattern, projects);
+    var releasesMap = relSearch.releasesMap;
+    capacityFieldKey = relSearch.capacityFieldKey;
+    var hasServerCapacityField = relSearch.hasServerCapacityField;
 
     Object.keys(projects).forEach(function (phid) {
       var nm = projects[phid];
@@ -901,14 +1036,47 @@
 
     var effortCfg = resolveEffortConfig(tasks, daysField, false);
 
+    // Hydrate built-in Maniphest points via maniphest.search (the frozen
+    // maniphest.query endpoint does not return the points field).
+    var unlockedIds = [];
+    Object.keys(tasks).forEach(function (phid) {
+      var tk = tasks[phid];
+      if (tk && !tk.locked && Number(tk.id) > 0 && tk.points === undefined) {
+        unlockedIds.push(Number(tk.id));
+      }
+    });
+    if (unlockedIds.length) {
+      try {
+        for (var pOff = 0; pOff < unlockedIds.length; pOff += 100) {
+          var pBatch = unlockedIds.slice(pOff, pOff + 100);
+          var pSearch = await call("maniphest.search", {
+            constraints: { ids: pBatch },
+            limit: 100
+          });
+          var pRows = (pSearch && Array.isArray(pSearch.data)) ? pSearch.data : [];
+          for (var pr = 0; pr < pRows.length; pr++) {
+            var pRow = pRows[pr];
+            if (pRow && pRow.phid && tasks[pRow.phid] && pRow.fields && pRow.fields.points !== undefined) {
+              tasks[pRow.phid].points = pRow.fields.points;
+            }
+          }
+        }
+      } catch (errPts) {
+        // Ignore if maniphest.search is unavailable in mocks or older servers.
+      }
+    }
+
     // Build task records matching RoadmapGraph::load() / bin/roadmap.php shape
     var pinnedIds = (opts.pinnedTaskIds && typeof opts.pinnedTaskIds === "object") ? opts.pinnedTaskIds : {};
     var roadmapTags = parseTagPatternList(opts.roadmapTags);
+    var doneStatuses = parseTagPatternList(opts.doneStatuses);
     var markMode = normalizeMarkMode(opts.roadmapMarkMode, typeof opts.onPinTask === "function");
+    var allTagsSet = {};
     var records = [];
     Object.keys(tasks).forEach(function (phid) {
       var task = tasks[phid];
       var rels = [];
+      var taskTags = [];
       var hasRoadmapTag = false;
       var matchedRoadmapTagPhids = [];
       var pPhids = task.projectPHIDs || [];
@@ -919,6 +1087,11 @@
         }
         if (isReleaseName(nm, effectivePattern)) {
           rels.push(nm);
+        } else {
+          if (taskTags.indexOf(nm) === -1) {
+            taskTags.push(nm);
+          }
+          allTagsSet[nm] = true;
         }
         if (roadmapTags.length && matchesRoadmapTag(nm, roadmapTags)) {
           hasRoadmapTag = true;
@@ -926,6 +1099,7 @@
         }
       }
       rels.sort(naturalCompare);
+      taskTags.sort(naturalCompare);
 
       var due = null;
       if (task.auxiliary && typeof task.auxiliary === "object") {
@@ -989,6 +1163,7 @@
         roadmapTagPhids: matchedRoadmapTagPhids,
         canUnmarkRoadmap: !isLocked && (isPinned || hasRoadmapTag),
         releases: rels,
+        tags: isLocked ? [] : taskTags,
         subtaskIds: subIds,
         parentIds: parentIds,
         uri: baseUrl + "/T" + task.id,
@@ -998,8 +1173,10 @@
 
     var releasesArr = Object.keys(releasesMap).map(function (k) { return releasesMap[k]; });
     releasesArr.sort(function (a, b) { return naturalCompare(a.name, b.name); });
+    var allTagsArr = Object.keys(allTagsSet).sort(naturalCompare);
 
     var activeUsers = await listActiveUsers(call);
+    var statusInfo = await queryTaskStatuses(call);
 
     return {
       mode: "extension",
@@ -1013,7 +1190,10 @@
       daysUnit: effortCfg.unit,
       roadmapMarkMode: markMode,
       primaryRoadmapTag: firstConcreteTag(roadmapTags),
+      tags: allTagsArr,
       users: activeUsers,
+      statuses: statusInfo.statuses,
+      doneStatuses: doneStatuses,
       conduit: {
         endpoint: baseUrl,
         token: null, // Never expose API token into board DOM!
@@ -1163,6 +1343,18 @@
         objectIdentifier: at.phid,
         transactions: [{ type: "owner", value: payload.ownerPHID || null }]
       });
+    } else if (action === "setStatus") {
+      var ss = taskById[payload.taskId];
+      if (!ss) {
+        throw new Error("Task T" + payload.taskId + " not found on board.");
+      }
+      if (!payload.status) {
+        throw new Error("Status is required.");
+      }
+      await call("maniphest.edit", {
+        objectIdentifier: ss.phid,
+        transactions: [{ type: "status", value: String(payload.status) }]
+      });
     } else if (action === "markRoadmap") {
       var mr = taskById[payload.taskId];
       if (!mr) {
@@ -1243,7 +1435,8 @@
         }
         for (var ci = 0; ci < graph.tasks.length; ci++) {
           var ctTask = graph.tasks[ci];
-          if (ctTask.isRoot || ctTask.locked || ctTask.closed) {
+          if (ctTask.isRoot || ctTask.locked || ctTask.closed
+              || isSoftClosedStatus(ctTask.status, ctTask.statusName, options.doneStatuses)) {
             continue;
           }
           var ctRels = ctTask.releases || [];
@@ -1524,11 +1717,19 @@
       rawByPhid[openPage.rows[oi].phid] = openPage.rows[oi];
     }
 
+    // Discover real statuses (handles custom statuses like "archived", "todeploy", etc.)
+    var wbStatusInfo = await queryTaskStatuses(call);
+    var closedStatuses = wbStatusInfo.closedStatuses;
+    var closedStatusSet = {};
+    for (var csi = 0; csi < closedStatuses.length; csi++) {
+      closedStatusSet[closedStatuses[csi]] = true;
+    }
+
     // Cheaply probe how many closed tasks exist on this project
     var closedAvailableCount = 0;
     try {
       var closedProbe = await call("maniphest.search", {
-        constraints: { projects: [projectPhid], statuses: ["resolved", "wontfix", "invalid", "duplicate", "spite"] },
+        constraints: { projects: [projectPhid], statuses: closedStatuses },
         limit: 100
       });
       closedAvailableCount = (closedProbe && Array.isArray(closedProbe.data)) ? closedProbe.data.length : 0;
@@ -1580,63 +1781,11 @@
       }
     }
 
-    // 5. Discover release projects & capacities via project.search
-    var releasesMap = {};
-    var capacityFieldKey = "custom.roadmap.capacity";
-    var hasServerCapacityField = false;
-    var afterProj = null;
-    for (var prPage = 0; prPage < 8; prPage++) {
-      var prReq = { limit: 100 };
-      if (afterProj) {
-        prReq.after = afterProj;
-      }
-      var prRes = await call("project.search", prReq);
-      var prRows = (prRes && Array.isArray(prRes.data)) ? prRes.data : [];
-      for (var j = 0; j < prRows.length; j++) {
-        var pr = prRows[j];
-        var fields = pr.fields || {};
-        var nm = fields.name || "";
-        Object.keys(fields).forEach(function (fk) {
-          if (fk.indexOf("custom.") !== 0) {
-            return;
-          }
-          var lfk = fk.toLowerCase();
-          if (lfk.indexOf("capacity") !== -1 || lfk.indexOf("fibonacci") !== -1) {
-            hasServerCapacityField = true;
-            capacityFieldKey = fk;
-          }
-        });
-        if (!nm || !isReleaseName(nm, effectivePattern)) {
-          continue;
-        }
-        var cap = null;
-        Object.keys(fields).forEach(function (fk) {
-          if (fk.indexOf("custom.") !== 0) {
-            return;
-          }
-          var lfk = fk.toLowerCase();
-          if (lfk.indexOf("capacity") === -1 && lfk.indexOf("fibonacci") === -1) {
-            return;
-          }
-          hasServerCapacityField = true;
-          capacityFieldKey = fk;
-          var n = Number(fields[fk]);
-          if (isFinite(n) && n > 0) {
-            cap = Math.floor(n);
-          }
-        });
-        releasesMap[nm] = {
-          name: nm,
-          phid: pr.phid,
-          capacity: cap,
-          capacitySource: cap !== null ? "server" : null
-        };
-      }
-      if (!prRes || !prRes.cursor || !prRes.cursor.after) {
-        break;
-      }
-      afterProj = prRes.cursor.after;
-    }
+    // 5. Discover release projects & capacities via prefix-filtered project.search
+    var wbRelSearch = await searchReleaseProjects(call, effectivePattern, null);
+    var releasesMap = wbRelSearch.releasesMap;
+    var capacityFieldKey = wbRelSearch.capacityFieldKey;
+    var hasServerCapacityField = wbRelSearch.hasServerCapacityField;
 
     // 6. Optional scoped loading of closed tasks (only for requested releases / columns)
     var loadedClosedReleases = [];
@@ -1645,7 +1794,7 @@
     if (rem > 0 && (closedReleases.length || closedColumns.length)) {
       var closedConstraints = {
         projects: [projectPhid],
-        statuses: ["resolved", "wontfix", "invalid", "duplicate", "spite"]
+        statuses: closedStatuses
       };
       if (closedReleases.length) {
         for (var cr = 0; cr < closedReleases.length; cr++) {
@@ -1805,7 +1954,9 @@
             releasesMap[pnm] = { name: pnm, phid: pPhids[i], capacity: null, capacitySource: null };
           }
         } else {
-          tags.push(pnm);
+          if (tags.indexOf(pnm) === -1) {
+            tags.push(pnm);
+          }
           allTagSet[pnm] = true;
         }
         if (wbRoadmapTags.length && matchesRoadmapTag(pnm, wbRoadmapTags)) {
@@ -1838,7 +1989,7 @@
       var colInfo = bCols.length ? bCols[0] : null;
       var statusVal = (f.status && f.status.value) ? f.status.value : "open";
       var statusName = (f.status && f.status.name) ? f.status.name : "Open";
-      var isClosedFlag = !!(f.dateClosed || statusVal === "resolved" || statusVal === "wontfix" || statusVal === "invalid" || statusVal === "duplicate" || statusVal === "spite");
+      var isClosedFlag = !!(f.dateClosed || closedStatusSet[statusVal]);
       if (!isClosedFlag && rels.length) {
         openRelSet[rels[rels.length - 1]] = true;
       }
@@ -1952,6 +2103,8 @@
       columns: columns,
       tags: allTags,
       users: activeUsers,
+      statuses: wbStatusInfo.statuses,
+      doneStatuses: parseTagPatternList(options && options.doneStatuses),
       daysField: daysField,
       daysLabel: effortCfg.label,
       daysUnit: effortCfg.unit,
@@ -2061,6 +2214,14 @@
         objectIdentifier: at.phid,
         transactions: [{ type: "owner", value: payload.ownerPHID || null }]
       });
+    } else if (action === "setStatus") {
+      var ss = taskById[payload.taskId];
+      if (!ss) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      if (!payload.status) { throw new Error("Status is required."); }
+      await call("maniphest.edit", {
+        objectIdentifier: ss.phid,
+        transactions: [{ type: "status", value: String(payload.status) }]
+      });
     } else if (action === "setColumn") {
       var st = taskById[payload.taskId];
       if (!st) { throw new Error("Task T" + payload.taskId + " not found on board."); }
@@ -2132,7 +2293,8 @@
       if (fromRel && toRel && fromRel !== toRel) {
         for (var ci = 0; ci < graph.tasks.length; ci++) {
           var ctTask = graph.tasks[ci];
-          if (ctTask.locked || ctTask.closed) { continue; }
+          if (ctTask.locked || ctTask.closed
+              || isSoftClosedStatus(ctTask.status, ctTask.statusName, options.doneStatuses)) { continue; }
           var cRels = ctTask.releases || [];
           var cPrim = cRels.length ? cRels[cRels.length - 1] : null;
           if (cPrim !== fromRel) { continue; }
@@ -2263,6 +2425,10 @@
     var df = String((profile && profile.daysField) || "").trim();
     if (df && df.toLowerCase() !== "points") {
       cmds.push("./bin/config set roadmap.days-field " + shellQuoteSingle(df));
+    }
+    var doneSt = parseTagPatternList(profile && profile.doneStatuses);
+    if (doneSt.length) {
+      cmds.push("./bin/config set roadmap.done-statuses " + shellQuoteSingle(doneSt.join(", ")));
     }
     return cmds;
   }
@@ -2424,6 +2590,7 @@
     resolveEffortConfig: resolveEffortConfig,
     discoverDaysConduitKey: discoverDaysConduitKey,
     pickReleasePattern: pickReleasePattern,
+    extractReleaseSearchPrefix: extractReleaseSearchPrefix,
     autoDetectReleasePattern: autoDetectReleasePattern,
     priorityValue: priorityValue,
     callConduit: callConduit,

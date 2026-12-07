@@ -56,9 +56,9 @@ reseed_task($actor, $root, 'Q Dependency scan', '2.140', $security->getID(), 5, 
 
 $cache = reseed_task($actor, $root, 'Q Query cache', '2.110', $speed->getID(), 3, 'resolved');
 reseed_task($actor, $root, 'Q Cache key', '2.110', $cache->getID(), 1, 'resolved');
-$pages = reseed_task($actor, $root, 'Q List pagination', '2.120', $speed->getID(), 5, 'open');
-$cursor = reseed_task($actor, $root, 'Q Cursor', '2.120', $pages->getID(), 2, 'open');
-reseed_task($actor, $root, 'Q Stable order', '2.130', $cursor->getID(), 1, 'open');
+$pages = reseed_task($actor, $root, 'Q List pagination', '2.130', $speed->getID(), 5, 'open');
+$cursor = reseed_task($actor, $root, 'Q Cursor', '2.130', $pages->getID(), 2, 'open');
+reseed_task($actor, $root, 'Q Stable order', '2.120', $cursor->getID(), 1, 'open');
 $warmup = reseed_task($actor, $root, 'Q Cache warmup', '2.120', $speed->getID(), 3, 'open');
 $warmup_loader = reseed_task($actor, $root, 'Q Warmup loader', '2.120', $warmup->getID(), 2, 'open');
 reseed_task($actor, $root, 'Q Warmup metrics', '2.120', $warmup_loader->getID(), 1, 'open');
@@ -70,12 +70,12 @@ $csv = reseed_task($actor, $root, 'Q CSV parser', '2.130', $import->getID(), 5, 
 reseed_task($actor, $root, 'Q Quoted fields', '2.130', $csv->getID(), 2, 'open');
 reseed_task($actor, $root, 'Q Dry run', '2.140', $import->getID(), 3, 'open');
 reseed_task($actor, $root, 'Q Schema', '2.120', $billing->getID(), 5, 'progress');
-$api = reseed_task($actor, $root, 'Q Public API', '2.130', $billing->getID(), 8, 'open');
-reseed_task($actor, $root, 'Q Error codes', '2.140', $api->getID(), 2, 'open');
+$api = reseed_task($actor, $root, 'Q Public API', '2.140', $billing->getID(), 8, 'open');
+reseed_task($actor, $root, 'Q Error codes', '2.130', $api->getID(), 2, 'open');
 reseed_task($actor, $root, 'Q Cutover', '2.150', $billing->getID(), 8, 'open');
-$ship = reseed_task($actor, $root, 'Q Ship notes', '2.160', $billing->getID(), 3, 'open');
-reseed_task($actor, $root, 'Q Operator copy', '2.160', $ship->getID(), 2, 'open');
-reseed_task($actor, $root, 'Q Rollback', '2.170', $ship->getID(), 5, 'open');
+$ship = reseed_task($actor, $root, 'Q Ship notes', '2.170', $billing->getID(), 3, 'open');
+reseed_task($actor, $root, 'Q Operator copy', '2.170', $ship->getID(), 2, 'open');
+reseed_task($actor, $root, 'Q Rollback', '2.160', $ship->getID(), 5, 'open');
 reseed_task($actor, $root, 'Q Status page', '2.170', $speed->getID(), 3, 'resolved');
 
 foreach (array(

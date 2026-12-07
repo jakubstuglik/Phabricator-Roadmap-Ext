@@ -801,6 +801,197 @@ async function run() {
     assert.strictEqual(migCaps.errors.length, 0);
   });
 
+  await test("extractReleaseSearchPrefix & custom closed statuses (e.g. archived) via maniphest.querystatuses", async function () {
+    assert.strictEqual(cg.extractReleaseSearchPrefix("2.#"), "2.");
+    assert.strictEqual(cg.extractReleaseSearchPrefix("Sprint-*"), "Sprint-");
+    assert.strictEqual(cg.extractReleaseSearchPrefix("REL (2.#)"), "REL (2.");
+    assert.strictEqual(cg.extractReleaseSearchPrefix("2.100,2.120,2.140"), "2.1");
+    assert.strictEqual(cg.extractReleaseSearchPrefix("/^2\\.\\d+$/"), null);
+    assert.strictEqual(cg.extractReleaseSearchPrefix("*"), null);
+
+    var seenSearchConstraints = [];
+    var seenClosedStatuses = null;
+    var mockCall = async function (method, params) {
+      if (method === "project.search" && params.constraints && params.constraints.ids) {
+        return { data: [{ id: 10, phid: "PHID-PROJ-WB", fields: { name: "Custom Workflow" } }], cursor: { after: null } };
+      }
+      if (method === "project.search") {
+        seenSearchConstraints.push(params.constraints || null);
+        return {
+          data: [
+            { phid: "PHID-PROJ-2110", fields: { name: "2.110" } },
+            { phid: "PHID-PROJ-2111", fields: { name: "2.111" } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "project.column.search") {
+        return { data: [{ id: 1, phid: "PHID-PCOL-1", fields: { name: "Sprint", isHidden: false } }], cursor: { after: null } };
+      }
+      if (method === "maniphest.querystatuses") {
+        return {
+          openStatuses: ["open", "sprint", "todeploy"],
+          closedStatuses: { "1": "resolved", "2": "archived" }
+        };
+      }
+      if (method === "maniphest.search") {
+        if (params.constraints && params.constraints.statuses) {
+          seenClosedStatuses = params.constraints.statuses;
+          return {
+            data: [{
+              id: 302, phid: "PHID-TASK-302",
+              fields: { name: "Archived Task", status: { value: "archived", name: "Archived" }, priority: { value: 50, name: "Normal" }, description: { raw: "" } },
+              attachments: { projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-2110"] }, columns: {} }
+            }],
+            cursor: { after: null }
+          };
+        }
+        return {
+          data: [{
+            id: 301, phid: "PHID-TASK-301",
+            fields: { name: "Active Sprint Task", status: { value: "todeploy", name: "To Deploy" }, priority: { value: 50, name: "Normal" }, description: { raw: "" } },
+            attachments: { projects: { projectPHIDs: ["PHID-PROJ-WB", "PHID-PROJ-2111"] }, columns: {} }
+          }],
+          cursor: { after: null }
+        };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-WB": { phid: "PHID-PROJ-WB", name: "Custom Workflow" },
+            "PHID-PROJ-2110": { phid: "PHID-PROJ-2110", name: "2.110" },
+            "PHID-PROJ-2111": { phid: "PHID-PROJ-2111", name: "2.111" }
+          }
+        };
+      }
+      if (method === "edge.search") { return { data: [] }; }
+      if (method === "user.search") { return { data: [], cursor: { after: null } }; }
+      return {};
+    };
+
+    var wg = await cg.loadWorkboardGraph(mockCall, 10, {
+      baseUrl: "https://phab.example",
+      patterns: ["2.#"],
+      closedReleases: ["2.110"]
+    });
+    assert.deepStrictEqual(seenClosedStatuses, ["resolved", "archived"]);
+    assert.ok(seenSearchConstraints.some(function (c) { return c && c.name === "2."; }));
+    var t301 = wg.tasks.find(function (t) { return t.id === 301; });
+    var t302 = wg.tasks.find(function (t) { return t.id === 302; });
+    assert.strictEqual(t301.closed, false);
+    assert.strictEqual(t302.closed, true);
+  });
+
+  await test("single-task tags, statuses, setStatus, and doneStatuses skip in carryover", async function () {
+    var edits = [];
+    var tasksByPhid = {
+      "PHID-TASK-1": {
+        id: 1, phid: "PHID-TASK-1", title: "Root", status: "open", statusName: "Open",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2112", "PHID-PROJ-COMMON"],
+        dependsOnTaskPHIDs: ["PHID-TASK-2", "PHID-TASK-3"], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-2": {
+        id: 2, phid: "PHID-TASK-2", title: "Ready To Deploy", status: "todeploy", statusName: "Todeploy",
+        isClosed: false, priority: "Normal", projectPHIDs: ["PHID-PROJ-2111", "PHID-PROJ-COMMON"],
+        dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      },
+      "PHID-TASK-3": {
+        id: 3, phid: "PHID-TASK-3", title: "Still Open Work", status: "sprint", statusName: "Sprint",
+        isClosed: false, priority: "High", projectPHIDs: ["PHID-PROJ-2111", "PHID-PROJ-COMMON", "PHID-PROJ-FE"],
+        dependsOnTaskPHIDs: [], auxiliary: {}, description: ""
+      }
+    };
+    var mockCall = async function (method, params) {
+      if (method === "maniphest.query") {
+        var out = {};
+        Object.keys(tasksByPhid).forEach(function (k) {
+          if ((params.ids && params.ids.indexOf(tasksByPhid[k].id) !== -1)
+              || (params.phids && params.phids.indexOf(k) !== -1)) {
+            out[k] = tasksByPhid[k];
+          }
+        });
+        return out;
+      }
+      if (method === "maniphest.querystatuses") {
+        return {
+          allStatuses: ["open", "sprint", "todeploy", "resolved"],
+          closedStatuses: ["resolved"],
+          statusMap: { open: "Open", sprint: "Sprint", todeploy: "Todeploy", resolved: "Done" }
+        };
+      }
+      if (method === "project.query") {
+        return {
+          data: {
+            "PHID-PROJ-2111": { phid: "PHID-PROJ-2111", name: "2.111" },
+            "PHID-PROJ-2112": { phid: "PHID-PROJ-2112", name: "2.112" },
+            "PHID-PROJ-COMMON": { phid: "PHID-PROJ-COMMON", name: "SharedBoard" },
+            "PHID-PROJ-FE": { phid: "PHID-PROJ-FE", name: "Frontend" }
+          }
+        };
+      }
+      if (method === "project.search") {
+        return {
+          data: [
+            { phid: "PHID-PROJ-2111", fields: { name: "2.111" } },
+            { phid: "PHID-PROJ-2112", fields: { name: "2.112" } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "maniphest.search") {
+        return {
+          data: [
+            { id: 1, phid: "PHID-TASK-1", fields: { points: null } },
+            { id: 2, phid: "PHID-TASK-2", fields: { points: "2" } },
+            { id: 3, phid: "PHID-TASK-3", fields: { points: "5" } }
+          ],
+          cursor: { after: null }
+        };
+      }
+      if (method === "user.query") { return []; }
+      if (method === "user.search") { return { data: [], cursor: { after: null } }; }
+      if (method === "maniphest.edit") {
+        edits.push(params);
+        return { object: { phid: params.objectIdentifier } };
+      }
+      return {};
+    };
+
+    var g = await cg.loadRoadmapGraph(mockCall, 1, {
+      baseUrl: "https://phab.example",
+      patterns: ["2.#"],
+      doneStatuses: ["To Deploy"]
+    });
+    assert.strictEqual(g.statuses.length, 4);
+    assert.deepStrictEqual(g.doneStatuses, ["To Deploy"]);
+    assert.strictEqual(g.daysUnit, "pts");
+    var t2 = g.tasks.find(function (t) { return t.id === 2; });
+    var t3 = g.tasks.find(function (t) { return t.id === 3; });
+    assert.deepStrictEqual(t3.tags, ["Frontend", "SharedBoard"]);
+    assert.strictEqual(t2.fibonacci, 2, "points hydrated from maniphest.search for T2");
+    assert.strictEqual(t3.fibonacci, 5, "points hydrated from maniphest.search for T3");
+
+    // Carryover 2.111 -> 2.112 must move ONLY T3 (sprint) and SKIP T2 (todeploy even when configured as 'To Deploy')!
+    await cg.applyMutation(mockCall, 1, { action: "carryover", fromRelease: "2.111", toRelease: "2.112" }, {
+      baseUrl: "https://phab.example",
+      patterns: ["2.#"],
+      doneStatuses: ["To Deploy"]
+    });
+    assert.strictEqual(edits.length, 1);
+    assert.strictEqual(edits[0].objectIdentifier, "PHID-TASK-3");
+
+    // setStatus writes status transaction
+    await cg.applyMutation(mockCall, 1, { action: "setStatus", taskId: 3, status: "todeploy" }, {
+      baseUrl: "https://phab.example",
+      patterns: ["2.#"]
+    });
+    assert.deepStrictEqual(edits[1].transactions, [{ type: "status", value: "todeploy" }]);
+
+    // Migration commands include roadmap.done-statuses
+    var cmds = cg.buildServerConfigCommands({ patterns: ["2.#"], doneStatuses: ["todeploy", "qa"] });
+    assert.ok(cmds.some(function (c) { return c.indexOf("roadmap.done-statuses 'todeploy, qa'") !== -1; }));
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }

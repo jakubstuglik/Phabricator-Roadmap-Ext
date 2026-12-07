@@ -245,6 +245,7 @@ final class RoadmapConduit {
     }
     $this->fetchProjects(array_values($project_phids));
     $this->fetchUsers(array_values($owner_phids));
+    $this->hydrateTaskPoints();
 
     $pattern = roadmap_release_pattern_ok($default_pattern)
       ? trim($default_pattern)
@@ -266,17 +267,28 @@ final class RoadmapConduit {
     }
 
     $records = array();
+    $all_tags_set = array();
     foreach ($this->tasks as $task) {
       $rels = array();
+      $tags = array();
       if (!empty($task['projectPHIDs'])) {
         foreach ($task['projectPHIDs'] as $project_phid) {
-          if (!empty($this->projects[$project_phid]) &&
-              roadmap_is_release_name($this->projects[$project_phid], $pattern)) {
-            $rels[] = $this->projects[$project_phid];
+          if (empty($this->projects[$project_phid])) {
+            continue;
+          }
+          $p_name = $this->projects[$project_phid];
+          if (roadmap_is_release_name($p_name, $pattern)) {
+            $rels[] = $p_name;
+          } else {
+            if (!in_array($p_name, $tags, true)) {
+              $tags[] = $p_name;
+            }
+            $all_tags_set[$p_name] = true;
           }
         }
       }
       sort($rels, SORT_NATURAL);
+      sort($tags, SORT_NATURAL);
       $due = null;
       if (!empty($task['auxiliary']) && is_array($task['auxiliary'])) {
         foreach ($task['auxiliary'] as $key => $value) {
@@ -331,18 +343,22 @@ final class RoadmapConduit {
         'hasRoadmap' => !empty($task['description']) &&
           roadmap_has_trigger($task['description']),
         'releases' => $rels,
+        'tags' => $tags,
         'subtaskIds' => $sub_ids,
         'parentIds' => $parent_ids,
         'uri' => rtrim($public_base, '/').'/T'.$task['id'],
         'isRoot' => ((int)$task['id'] === (int)$root_id),
       );
     }
+    $all_tags = array_keys($all_tags_set);
+    sort($all_tags, SORT_NATURAL);
     $days_conduit_field = $this->discoverDaysConduitKey($days_field);
     return array(
       'mode' => 'standalone',
       'rootId' => (int)$root_id,
       'api' => null,
       'csrf' => null,
+      'tags' => $all_tags,
       'conduit' => $editable ? array(
         'endpoint' => rtrim($public_base, '/'),
         'token' => $token,
@@ -515,6 +531,40 @@ final class RoadmapConduit {
     foreach ($result as $phid => $task) {
       if (is_array($task) && !empty($task['phid'])) {
         $this->tasks[$task['phid']] = $task;
+      }
+    }
+  }
+
+  private function hydrateTaskPoints() {
+    $ids = array();
+    foreach ($this->tasks as $task) {
+      if (empty($task['locked']) && !empty($task['id']) && !array_key_exists('points', $task)) {
+        $ids[] = (int)$task['id'];
+      }
+    }
+    if (!$ids) {
+      return;
+    }
+    foreach (array_chunk($ids, 100) as $batch) {
+      try {
+        $res = $this->call('maniphest.search', array(
+          'constraints' => array('ids' => array_values($batch)),
+          'limit' => 100,
+        ));
+      } catch (Exception $ex) {
+        return;
+      }
+      if (!is_array($res) || empty($res['data']) || !is_array($res['data'])) {
+        continue;
+      }
+      foreach ($res['data'] as $row) {
+        if (!is_array($row) || empty($row['phid']) || empty($row['fields'])) {
+          continue;
+        }
+        $phid = $row['phid'];
+        if (isset($this->tasks[$phid]) && array_key_exists('points', $row['fields'])) {
+          $this->tasks[$phid]['points'] = $row['fields']['points'];
+        }
       }
     }
   }

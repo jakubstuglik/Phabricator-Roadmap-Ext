@@ -369,8 +369,8 @@ $tree_edges = array(
   array('CW-113', 'CW-117'),
   array('CW-113', 'CW-151'),
   array('CW-113', 'CW-152'),
-  // Intentional backward dependency: parent in REL (2.130) CW-105 -> child in REL (2.120) CW-090
-  array('CW-105', 'CW-090'),
+  // Intentional backward dependency: parent in REL (2.120) CW-090 blocked by later subtask in REL (2.130) CW-105
+  array('CW-090', 'CW-105'),
   // Multi-level tree in Backlog (no release)
   array('CW-026', 'CW-027'),
   array('CW-026', 'CW-028'),

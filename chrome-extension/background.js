@@ -194,9 +194,33 @@ importScripts("conduit_graph.js");
     syncContentScripts();
   });
 
+  async function notifyProfileTabsToRefresh() {
+    var store = await loadStore();
+    if (!store.profiles.length || !chrome.tabs || !chrome.tabs.query) {
+      return;
+    }
+    var tabs = [];
+    try {
+      tabs = await chrome.tabs.query({});
+    } catch (err) {
+      return;
+    }
+    for (var i = 0; i < tabs.length; i++) {
+      var tab = tabs[i];
+      if (!tab || !tab.id || !tab.url) {
+        continue;
+      }
+      if (!findProfileForUrl(store.profiles, tab.url)) {
+        continue;
+      }
+      chrome.tabs.sendMessage(tab.id, { type: "refreshBoard" }).catch(function () {});
+    }
+  }
+
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area === "local" && changes.profiles) {
       syncContentScripts();
+      notifyProfileTabsToRefresh();
     }
   });
 
@@ -359,6 +383,7 @@ importScripts("conduit_graph.js");
         daysField: pb3.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(sb3.taskRender, origB3),
         roadmapTags: pb3.roadmapTags || [],
+        doneStatuses: pb3.doneStatuses || [],
         roadmapMarkMode: pb3.roadmapMarkMode || "pin",
         localCapacities: localCapacitiesForOrigin(sb3.localCapacities, origB3),
         onPinTask: makePinTaskCallback(origB3),
@@ -400,6 +425,7 @@ importScripts("conduit_graph.js");
         daysField: pb4.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(sb4.taskRender, origB4),
         roadmapTags: pb4.roadmapTags || [],
+        doneStatuses: pb4.doneStatuses || [],
         roadmapMarkMode: pb4.roadmapMarkMode || "pin",
         localCapacities: localCapacitiesForOrigin(sb4.localCapacities, origB4),
         onPinTask: makePinTaskCallback(origB4),
@@ -484,6 +510,7 @@ importScripts("conduit_graph.js");
         daysField: msg.triggerDays || p3.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(s3.taskRender, orig3),
         roadmapTags: p3.roadmapTags || [],
+        doneStatuses: p3.doneStatuses || [],
         roadmapMarkMode: p3.roadmapMarkMode || "pin",
         localCapacities: localCapacitiesForOrigin(s3.localCapacities, orig3),
         onPinTask: makePinTaskCallback(orig3)
@@ -514,6 +541,7 @@ importScripts("conduit_graph.js");
         daysField: msg.triggerDays || p4.daysField || null,
         pinnedTaskIds: pinnedTaskIdsForOrigin(s4.taskRender, orig4),
         roadmapTags: p4.roadmapTags || [],
+        doneStatuses: p4.doneStatuses || [],
         roadmapMarkMode: p4.roadmapMarkMode || "pin",
         localCapacities: localCapacitiesForOrigin(s4.localCapacities, orig4),
         onPinTask: makePinTaskCallback(orig4),
@@ -618,6 +646,49 @@ importScripts("conduit_graph.js");
         await chrome.storage.local.set({ localCapacities: sm3.localCapacities });
       }
       return { ok: true, result: capRes };
+    }
+
+    if (type === "toggleDoneStatus") {
+      var stDs = await loadStore();
+      var targetOrig = normalizeOrigin(msg.origin);
+      var keyRaw = String(msg.status || "").trim();
+      var nameRaw = String(msg.statusName || "").trim();
+      if (!targetOrig || !keyRaw) {
+        throw new Error("Missing origin or status key.");
+      }
+      var normTok = function (v) { return String(v || "").trim().toLowerCase().replace(/[\s_-]+/g, ""); };
+      var kNorm = normTok(keyRaw);
+      var nNorm = normTok(nameRaw);
+      var matchedAny = false;
+      var nextList = [];
+      for (var dpi = 0; dpi < stDs.profiles.length; dpi++) {
+        var profDs = stDs.profiles[dpi];
+        if (!profDs || normalizeOrigin(profDs.baseUrl) !== targetOrig) {
+          continue;
+        }
+        matchedAny = true;
+        var curList = RoadmapConduitGraph.parseTagPatternList(profDs.doneStatuses);
+        var filtered = [];
+        var existed = false;
+        for (var dsi = 0; dsi < curList.length; dsi++) {
+          var cn = normTok(curList[dsi]);
+          if (cn && (cn === kNorm || (nNorm && cn === nNorm))) {
+            existed = true;
+          } else {
+            filtered.push(curList[dsi]);
+          }
+        }
+        if (!existed) {
+          filtered.push(keyRaw);
+        }
+        profDs.doneStatuses = filtered;
+        nextList = filtered;
+      }
+      if (!matchedAny) {
+        throw new Error("No profile configured for " + targetOrig);
+      }
+      await chrome.storage.local.set({ profiles: stDs.profiles });
+      return { ok: true, doneStatuses: nextList };
     }
 
     if (type === "listUsers") {
