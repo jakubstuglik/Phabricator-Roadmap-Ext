@@ -670,22 +670,30 @@ def main():
                     opt3.wait_for_selector('.profile-item .chip:has-text("done:Open")', timeout=5000)
                     opt3.close()
 
-                    # Already-open /T<root_id>#roadmap tab refreshes live on profile save
+                    # Already-open /T<root_id>#roadmap tab refreshes live on profile save (Open only hides soft-closed; Show all reveals .rm-soft-closed)
                     sc_frame = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').first.content_frame
+                    sc_frame.locator("#rm-show-all-global").wait_for(timeout=10000)
+                    sc_frame.locator("#rm-show-all-global").click()
                     sc_frame.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').wait_for(timeout=10000)
                     t_assert(
                         sc_frame.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 1,
                         "Done-for-Planning status saved via options.html live-updates open board with .rm-soft-closed",
                     )
 
-                    # And persists cleanly after a full page reload
+                    # And persists cleanly after a full page reload (hidden under Open only until Show all is clicked)
                     page.reload(wait_until="networkidle")
                     page.wait_for_selector('iframe.roadmap-frame[data-rm-chrome-ext="1"]', timeout=8000)
                     sc_frame2 = page.locator('iframe.roadmap-frame[data-rm-chrome-ext="1"]').first.content_frame
+                    sc_frame2.locator("#rm-show-all-global").wait_for(timeout=10000)
+                    t_assert(
+                        sc_frame2.locator(f'.rm-card[data-id="{c1_id}"]').count() == 0,
+                        "Soft-closed task is hidden under fresh-load Open only after reload",
+                    )
+                    sc_frame2.locator("#rm-show-all-global").click()
                     sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').wait_for(timeout=10000)
                     t_assert(
                         sc_frame2.locator(f'.rm-card[data-id="{c1_id}"].rm-soft-closed').count() == 1,
-                        "Done-for-Planning status persists across full reload with .rm-soft-closed",
+                        "Done-for-Planning status persists across full reload and shows .rm-soft-closed under Show all",
                     )
 
                     # 18. 1-click toggle inside Status popover unmarks and re-marks soft-closed status live

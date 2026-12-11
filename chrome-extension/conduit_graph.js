@@ -729,6 +729,43 @@
     }
   }
 
+  async function queryTaskPriorities(call) {
+    var fallback = [
+      { value: 100, keyword: "unbreak", name: "Unbreak Now!", color: "pink" },
+      { value: 90, keyword: "triage", name: "Needs Triage", color: "violet" },
+      { value: 80, keyword: "high", name: "High", color: "red" },
+      { value: 50, keyword: "normal", name: "Normal", color: "orange" },
+      { value: 25, keyword: "low", name: "Low", color: "yellow" },
+      { value: 0, keyword: "wish", name: "Wishlist", color: "sky" }
+    ];
+    try {
+      var res = await call("maniphest.priority.search", {});
+      var rows = (res && Array.isArray(res.data)) ? res.data : [];
+      var out = [];
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!r || r.disabled) {
+          continue;
+        }
+        var kws = Array.isArray(r.keywords) ? r.keywords : [];
+        var kw = kws.length ? String(kws[0] || "").trim() : "";
+        if (!kw) {
+          continue;
+        }
+        out.push({
+          value: Number(r.value || 0),
+          keyword: kw,
+          name: String(r.name || kw),
+          color: String(r.color || "")
+        });
+      }
+      out.sort(function (a, b) { return b.value - a.value; });
+      return out.length ? out : fallback;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
   function normStatusToken(s) {
     return String(s || "").trim().toLowerCase().replace(/[\s_-]+/g, "");
   }
@@ -1177,6 +1214,7 @@
 
     var activeUsers = await listActiveUsers(call);
     var statusInfo = await queryTaskStatuses(call);
+    var priorityList = await queryTaskPriorities(call);
 
     return {
       mode: "extension",
@@ -1193,6 +1231,7 @@
       tags: allTagsArr,
       users: activeUsers,
       statuses: statusInfo.statuses,
+      priorities: priorityList,
       doneStatuses: doneStatuses,
       conduit: {
         endpoint: baseUrl,
@@ -1259,10 +1298,44 @@
     return keep;
   }
 
+  async function tryFastSingleTaskEdit(call, payload) {
+    if (!payload || !payload.taskPhid) {
+      return false;
+    }
+    var action = payload.action;
+    var txns = null;
+    if (action === "setPriority") {
+      if (!payload.priority) { throw new Error("Priority is required."); }
+      txns = [{ type: "priority", value: String(payload.priority) }];
+    } else if (action === "setStatus") {
+      if (!payload.status) { throw new Error("Status is required."); }
+      txns = [{ type: "status", value: String(payload.status) }];
+    } else if (action === "assign") {
+      txns = [{ type: "owner", value: payload.ownerPHID || null }];
+    } else if (action === "setColumn") {
+      if (!payload.columnPHID) { throw new Error("Column PHID is required."); }
+      txns = [{ type: "column", value: [String(payload.columnPHID)] }];
+    } else if (action === "close") {
+      txns = [{ type: "status", value: "resolved" }];
+    }
+    if (!txns) {
+      return false;
+    }
+    await call("maniphest.edit", {
+      objectIdentifier: String(payload.taskPhid),
+      transactions: txns
+    });
+    return true;
+  }
+
   async function applyMutation(call, rootId, payload, options) {
     options = Object.assign({}, options || {});
     options.pinnedTaskIds = Object.assign({}, options.pinnedTaskIds || {});
     options.localCapacities = Object.assign({}, options.localCapacities || {});
+    if (await tryFastSingleTaskEdit(call, payload)) {
+      var fastUpdated = await loadRoadmapGraph(call, rootId, options);
+      return { graph: fastUpdated, createdId: null };
+    }
     var graph = await loadRoadmapGraph(call, rootId, options);
     var taskById = {};
     var phidSet = {};
@@ -1354,6 +1427,18 @@
       await call("maniphest.edit", {
         objectIdentifier: ss.phid,
         transactions: [{ type: "status", value: String(payload.status) }]
+      });
+    } else if (action === "setPriority") {
+      var sp = taskById[payload.taskId];
+      if (!sp) {
+        throw new Error("Task T" + payload.taskId + " not found on board.");
+      }
+      if (!payload.priority) {
+        throw new Error("Priority is required.");
+      }
+      await call("maniphest.edit", {
+        objectIdentifier: sp.phid,
+        transactions: [{ type: "priority", value: String(payload.priority) }]
       });
     } else if (action === "markRoadmap") {
       var mr = taskById[payload.taskId];
@@ -1787,10 +1872,31 @@
     var capacityFieldKey = wbRelSearch.capacityFieldKey;
     var hasServerCapacityField = wbRelSearch.hasServerCapacityField;
 
-    // 6. Optional scoped loading of closed tasks (only for requested releases / columns)
+    var visibleReleases = Array.isArray(options && options.visibleReleases) ? options.visibleReleases : [];
+    var visRelPhidSet = null;
+    if (visibleReleases.length) {
+      visRelPhidSet = {};
+      for (var vr = 0; vr < visibleReleases.length; vr++) {
+        if (releasesMap[visibleReleases[vr]] && releasesMap[visibleReleases[vr]].phid) {
+          visRelPhidSet[releasesMap[visibleReleases[vr]].phid] = true;
+        }
+      }
+      if (!Object.keys(visRelPhidSet).length) {
+        visRelPhidSet = null;
+      }
+    }
+    var allRelPhidSet = {};
+    Object.keys(releasesMap).forEach(function (rk) {
+      if (releasesMap[rk] && releasesMap[rk].phid) {
+        allRelPhidSet[releasesMap[rk].phid] = true;
+      }
+    });
+
+    // 6. Optional scoped loading of closed tasks (dedicated 200-task budget independent of open cap)
+    var MAX_CLOSED = 200;
     var loadedClosedReleases = [];
     var loadedClosedColumns = [];
-    var rem = MAX_WB - Object.keys(rawByPhid).length;
+    var rem = MAX_CLOSED;
     if (rem > 0 && (closedReleases.length || closedColumns.length)) {
       var closedConstraints = {
         projects: [projectPhid],
@@ -1807,13 +1913,18 @@
               projects: [projectPhid, rObj.phid],
               statuses: closedConstraints.statuses
             },
+            order: "newest",
             attachments: { columns: true, projects: true }
           }, rem);
           if (cPage.truncated) { truncated = true; }
+          var addedRel = 0;
           for (var cpi = 0; cpi < cPage.rows.length; cpi++) {
+            if (!rawByPhid[cPage.rows[cpi].phid]) {
+              addedRel++;
+            }
             rawByPhid[cPage.rows[cpi].phid] = cPage.rows[cpi];
           }
-          rem = MAX_WB - Object.keys(rawByPhid).length;
+          rem = Math.max(0, rem - addedRel);
         }
       }
       if (rem > 0 && closedColumns.length) {
@@ -1824,17 +1935,42 @@
             loadedClosedColumns.push(closedColumns[cc]);
           }
         }
-        if (Object.keys(colSet).length) {
+        var colPhidsReq = Object.keys(colSet);
+        if (colPhidsReq.length) {
           var ccPage = await searchManiphestPages(call, {
-            constraints: closedConstraints,
+            constraints: {
+              projects: [projectPhid],
+              statuses: closedConstraints.statuses,
+              columnPHIDs: colPhidsReq
+            },
+            order: "newest",
             attachments: { columns: true, projects: true }
-          }, Math.min(200, rem));
+          }, rem);
+          if (ccPage.truncated) { truncated = true; }
           for (var cci = 0; cci < ccPage.rows.length; cci++) {
             var rowC = ccPage.rows[cci];
             var bCols = (rowC.attachments && rowC.attachments.columns && rowC.attachments.columns.boards && rowC.attachments.columns.boards[projectPhid] && rowC.attachments.columns.boards[projectPhid].columns) || [];
-            if (bCols.length && colSet[bCols[0].phid]) {
-              rawByPhid[rowC.phid] = rowC;
+            if (bCols.length && !colSet[bCols[0].phid]) {
+              continue;
             }
+            if (visRelPhidSet) {
+              var cPids = (rowC.attachments && rowC.attachments.projects && rowC.attachments.projects.projectPHIDs) || [];
+              var hasAnyRel = false;
+              var inVisibleRel = false;
+              for (var rp = 0; rp < cPids.length; rp++) {
+                if (allRelPhidSet[cPids[rp]]) {
+                  hasAnyRel = true;
+                  if (visRelPhidSet[cPids[rp]]) {
+                    inVisibleRel = true;
+                    break;
+                  }
+                }
+              }
+              if (hasAnyRel && !inVisibleRel) {
+                continue;
+              }
+            }
+            rawByPhid[rowC.phid] = rowC;
           }
         }
       }
@@ -2085,6 +2221,7 @@
     }
 
     var activeUsers = await listActiveUsers(call);
+    var wbPriorityList = await queryTaskPriorities(call);
     var allTags = Object.keys(allTagSet).sort(naturalCompare);
 
     return {
@@ -2104,6 +2241,7 @@
       tags: allTags,
       users: activeUsers,
       statuses: wbStatusInfo.statuses,
+      priorities: wbPriorityList,
       doneStatuses: parseTagPatternList(options && options.doneStatuses),
       daysField: daysField,
       daysLabel: effortCfg.label,
@@ -2140,6 +2278,9 @@
     if (payload && Array.isArray(payload.closedColumns)) {
       options.closedColumns = payload.closedColumns;
     }
+    if (payload && Array.isArray(payload.visibleReleases)) {
+      options.visibleReleases = payload.visibleReleases;
+    }
 
     var action = payload && payload.action;
     if (action === "reload") {
@@ -2154,6 +2295,11 @@
       options.pinnedTaskIds[String(pinTid)] = true;
       var pinnedGraph = await loadWorkboardGraph(call, projectId, options);
       return { graph: pinnedGraph, createdId: null };
+    }
+
+    if (await tryFastSingleTaskEdit(call, payload)) {
+      var fastWbUpdated = await loadWorkboardGraph(call, projectId, options);
+      return { graph: fastWbUpdated, createdId: null };
     }
 
     var graph = await loadWorkboardGraph(call, projectId, options);
@@ -2221,6 +2367,14 @@
       await call("maniphest.edit", {
         objectIdentifier: ss.phid,
         transactions: [{ type: "status", value: String(payload.status) }]
+      });
+    } else if (action === "setPriority") {
+      var sp = taskById[payload.taskId];
+      if (!sp) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      if (!payload.priority) { throw new Error("Priority is required."); }
+      await call("maniphest.edit", {
+        objectIdentifier: sp.phid,
+        transactions: [{ type: "priority", value: String(payload.priority) }]
       });
     } else if (action === "setColumn") {
       var st = taskById[payload.taskId];

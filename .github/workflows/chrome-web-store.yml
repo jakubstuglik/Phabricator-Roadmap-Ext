@@ -45,21 +45,37 @@ jobs:
       - name: Check Chrome Web Store secrets
         id: check_secrets
         env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
         run: |
-          if [ -n "$CWS_EXTENSION_ID" ] && [ -n "$CWS_CLIENT_ID" ] && [ -n "$CWS_CLIENT_SECRET" ] && [ -n "$CWS_REFRESH_TOKEN" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$CWS_PUBLISHER_ID" ] && [ -n "$CWS_EXTENSION_ID" ] && [ -n "$CWS_SERVICE_ACCOUNT_JSON" ]; then
+            echo "auth_mode=service_account" >> "$GITHUB_OUTPUT"
+          elif [ -n "$CWS_PUBLISHER_ID" ] && [ -n "$CWS_EXTENSION_ID" ] && [ -n "$CWS_CLIENT_ID" ] && [ -n "$CWS_CLIENT_SECRET" ] && [ -n "$CWS_REFRESH_TOKEN" ]; then
+            echo "auth_mode=oauth" >> "$GITHUB_OUTPUT"
           else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping Chrome Web Store upload: configure CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, and CWS_REFRESH_TOKEN secrets to enable auto-publishing."
+            echo "auth_mode=none" >> "$GITHUB_OUTPUT"
+            echo "Skipping Chrome Web Store upload: configure CWS_PUBLISHER_ID, CWS_EXTENSION_ID, and CWS_SERVICE_ACCOUNT_JSON secrets (see docs/chrome-web-store/STORE_LISTING.md)."
           fi
 
-      - name: Upload & publish to Chrome Web Store
-        if: steps.check_secrets.outputs.ready == 'true'
+      - name: Authenticate via Google Cloud Service Account
+        if: steps.check_secrets.outputs.auth_mode == 'service_account'
+        id: gcp_auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+
+      - name: Upload & publish via Chrome Web Store API v2
+        if: steps.check_secrets.outputs.auth_mode != 'none'
         env:
+          AUTH_MODE: ${{ steps.check_secrets.outputs.auth_mode }}
+          ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
@@ -69,48 +85,69 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import time
+          import urllib.error
           import urllib.parse
           import urllib.request
 
-          token_body = urllib.parse.urlencode({
-              "client_id": os.environ["CWS_CLIENT_ID"],
-              "client_secret": os.environ["CWS_CLIENT_SECRET"],
-              "refresh_token": os.environ["CWS_REFRESH_TOKEN"],
-              "grant_type": "refresh_token",
-          }).encode("utf-8")
-          req = urllib.request.Request("https://oauth2.googleapis.com/token", data=token_body, method="POST")
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
+          def api_call(url, method="GET", data=None, headers=None, timeout=60):
+              req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      body = resp.read().decode("utf-8")
+                      return json.loads(body) if body.strip() else {}
+              except urllib.error.HTTPError as err:
+                  detail = err.read().decode("utf-8", errors="replace")
+                  raise SystemExit(f"HTTP {err.code} on {method} {url}: {detail}")
 
-          ext_id = os.environ["CWS_EXTENSION_ID"]
+          if os.environ["AUTH_MODE"] == "service_account":
+              access_token = os.environ["ACCESS_TOKEN"]
+          else:
+              token_body = urllib.parse.urlencode({
+                  "client_id": os.environ["CWS_CLIENT_ID"],
+                  "client_secret": os.environ["CWS_CLIENT_SECRET"],
+                  "refresh_token": os.environ["CWS_REFRESH_TOKEN"],
+                  "grant_type": "refresh_token",
+              }).encode("utf-8")
+              tok_res = api_call("https://oauth2.googleapis.com/token", method="POST", data=token_body, timeout=30)
+              access_token = tok_res["access_token"]
+
+          pub_id = os.environ["CWS_PUBLISHER_ID"].strip()
+          ext_id = os.environ["CWS_EXTENSION_ID"].strip()
+          auth_hdr = {"Authorization": f"Bearer {access_token}"}
+
           zip_bytes = open(os.environ["ZIP_PATH"], "rb").read()
-          up_req = urllib.request.Request(
-              f"https://www.googleapis.com/upload/chromewebstore/v1.1/items/{ext_id}",
-              data=zip_bytes,
-              method="PUT",
-              headers={
-                  "Authorization": f"Bearer {access_token}",
-                  "x-goog-api-version": "2",
-                  "Content-Type": "application/zip",
-              },
-          )
-          with urllib.request.urlopen(up_req, timeout=60) as resp:
-              up_res = json.loads(resp.read().decode("utf-8"))
-          print("Upload response:", json.dumps(up_res, indent=2))
-          if up_res.get("uploadState") not in ("SUCCESS", "IN_PROGRESS"):
-              raise SystemExit(f"Upload failed: {up_res}")
-
-          pub_req = urllib.request.Request(
-              f"https://www.googleapis.com/chromewebstore/v1.1/items/{ext_id}/publish",
-              data=b"",
+          upload_url = f"https://chromewebstore.googleapis.com/upload/v2/publishers/{pub_id}/items/{ext_id}:upload"
+          up_res = api_call(
+              upload_url,
               method="POST",
-              headers={
-                  "Authorization": f"Bearer {access_token}",
-                  "x-goog-api-version": "2",
-                  "Content-Length": "0",
-              },
+              data=zip_bytes,
+              headers={**auth_hdr, "Content-Type": "application/zip"},
+              timeout=120,
           )
-          with urllib.request.urlopen(pub_req, timeout=30) as resp:
-              pub_res = json.loads(resp.read().decode("utf-8"))
+          print("Upload response:", json.dumps(up_res, indent=2))
+          state = up_res.get("uploadState", "")
+          if state in ("IN_PROGRESS", "UPLOAD_IN_PROGRESS"):
+              status_url = f"https://chromewebstore.googleapis.com/v2/publishers/{pub_id}/items/{ext_id}:fetchStatus"
+              for _ in range(18):
+                  time.sleep(5)
+                  st_res = api_call(status_url, method="GET", headers=auth_hdr, timeout=30)
+                  state = st_res.get("lastAsyncUploadState", st_res.get("uploadState", ""))
+                  print("Poll status:", state)
+                  if state == "SUCCEEDED":
+                      break
+                  if state not in ("IN_PROGRESS", "UPLOAD_IN_PROGRESS", ""):
+                      raise SystemExit(f"Async upload failed: {json.dumps(st_res)}")
+          if state != "SUCCEEDED":
+              raise SystemExit(f"Upload did not succeed (state={state!r}): {json.dumps(up_res)}")
+
+          publish_url = f"https://chromewebstore.googleapis.com/v2/publishers/{pub_id}/items/{ext_id}:publish"
+          pub_res = api_call(
+              publish_url,
+              method="POST",
+              data=b"{}",
+              headers={**auth_hdr, "Content-Type": "application/json"},
+              timeout=30,
+          )
           print("Publish response:", json.dumps(pub_res, indent=2))
           PY

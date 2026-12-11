@@ -76,6 +76,8 @@
   var menu = document.getElementById("rm-menu");
   var panel = document.getElementById("rm-panel");
   var toast = document.getElementById("rm-toast");
+  var toastTimer = null;
+  var closedLoading = false;
 
   var enlargeBtn = document.getElementById("rm-enlarge");
   var fullscreenBtn = document.getElementById("rm-fullscreen");
@@ -1013,6 +1015,51 @@
     helpPop = pop;
   }
 
+  function allColumnKeys() {
+    var keys = releaseNames();
+    if (isWorkboard() || tasksIn(null).length > 0) {
+      keys.unshift("");
+    }
+    return keys;
+  }
+
+  function anyColumnOpenOnly() {
+    var keys = allColumnKeys();
+    for (var i = 0; i < keys.length; i++) {
+      if (openOnly[keys[i]]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasAnyClosedTasks() {
+    var list = DATA.tasks || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && !list[i].isRoot && !list[i].locked && isDoneForPlan(list[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function syncShowAllGlobalBtn() {
+    var btn = document.getElementById("rm-show-all-global");
+    if (!btn) {
+      return;
+    }
+    if (!hasAnyClosedTasks()) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    var anyHidden = anyColumnOpenOnly();
+    btn.textContent = anyHidden ? "Show all" : "Open only";
+    btn.title = anyHidden
+      ? "Show closed tasks in all releases"
+      : "Show only open tasks in all releases";
+  }
+
   function initV2Controls() {
     if (app && isWorkboard() && app.className.indexOf("is-workboard") === -1) {
       app.className += (app.className ? " " : "") + "is-workboard";
@@ -1051,6 +1098,33 @@
         tools.insertBefore(closedBtn, newRmBtn.nextSibling);
       }
       //</edit>
+      var showAllBtn = document.createElement("button");
+      showAllBtn.type = "button";
+      showAllBtn.id = "rm-show-all-global";
+      showAllBtn.className = "rm-text";
+      showAllBtn.textContent = "Show all";
+      showAllBtn.title = "Show closed tasks in all releases";
+      showAllBtn.addEventListener("click", function () {
+        var anyHidden = anyColumnOpenOnly();
+        if (anyHidden) {
+          openOnly = {};
+        } else {
+          var keys = allColumnKeys();
+          openOnly = {};
+          for (var k = 0; k < keys.length; k++) {
+            openOnly[keys[k]] = true;
+          }
+        }
+        persistFolds();
+        render();
+      });
+      var foldRef = document.getElementById("rm-fold");
+      if (foldRef && foldRef.parentNode === tools) {
+        tools.insertBefore(showAllBtn, foldRef);
+      } else {
+        tools.insertBefore(showAllBtn, tools.firstChild);
+      }
+
       var wBtn = document.createElement("button");
       wBtn.type = "button";
       wBtn.id = "rm-workload";
@@ -1088,6 +1162,7 @@
         tools.appendChild(cBtn);
         tools.appendChild(hBtn);
       }
+      syncShowAllGlobalBtn();
     }
     applyCompactClass();
 
@@ -1583,9 +1658,48 @@
             cb.addEventListener("click", function () {
               if (filterState.columns[colDef.phid]) {
                 delete filterState.columns[colDef.phid];
-              } else {
-                filterState.columns[colDef.phid] = true;
+                render();
+                return;
               }
+              filterState.columns[colDef.phid] = true;
+              var hasHiddenDoneInCol = false;
+              for (var hi = 0; hi < DATA.tasks.length; hi++) {
+                var ht = DATA.tasks[hi];
+                if (ht && !ht.isRoot && ht.columnPHID === colDef.phid && hiddenByOpenFilter(ht)) {
+                  hasHiddenDoneInCol = true;
+                  break;
+                }
+              }
+              if (hasHiddenDoneInCol) {
+                openOnly = {};
+                persistFolds();
+              }
+              //<edit>
+              var curLoadedCols = (DATA.closedLoaded && Array.isArray(DATA.closedLoaded.columns))
+                ? DATA.closedLoaded.columns
+                : [];
+              var curLoadedRels = (DATA.closedLoaded && Array.isArray(DATA.closedLoaded.releases))
+                ? DATA.closedLoaded.releases
+                : [];
+              if (cnt === 0
+                  && canEdit()
+                  && Number(DATA.closedAvailableCount || 0) > 0
+                  && curLoadedCols.indexOf(colDef.phid) === -1) {
+                openOnly = {};
+                persistFolds();
+                closedLoading = true;
+                render();
+                ping("Loading closed tasks in " + colDef.name + "\u2026", true);
+                write({
+                  action: "reload",
+                  pattern: DATA.pattern || "",
+                  closedReleases: curLoadedRels.slice(),
+                  closedColumns: curLoadedCols.concat([colDef.phid]),
+                  visibleReleases: releaseNames()
+                }, function () {});
+                return;
+              }
+              //</edit>
               render();
             });
             colBar.appendChild(cb);
@@ -1726,6 +1840,7 @@
     }
 
     var commonTagsBtn = document.getElementById("rm-common-tags-btn");
+    syncShowAllGlobalBtn();
     if (commonTagsBtn) {
       if (!isWorkboard() && commonTagsInfo.list.length > 0) {
         commonTagsBtn.hidden = false;
@@ -2273,12 +2388,15 @@
       var loadedRels = (DATA.closedLoaded && DATA.closedLoaded.releases) ? DATA.closedLoaded.releases : [];
       var loadedCols = (DATA.closedLoaded && DATA.closedLoaded.columns) ? DATA.closedLoaded.columns : [];
       var loadedAny = loadedRels.length > 0 || loadedCols.length > 0;
-      if (avail > 0 || loadedAny) {
+      if (avail > 0 || loadedAny || closedLoading) {
         closedBtn.hidden = false;
-        closedBtn.className = "rm-text" + (loadedAny ? " on" : "");
-        closedBtn.textContent = loadedAny
-          ? ("Closed (" + (loadedRels.length + loadedCols.length) + " scope" + ((loadedRels.length + loadedCols.length) === 1 ? "" : "s") + ")")
-          : ("+ Closed (" + avail + ")");
+        closedBtn.disabled = !!closedLoading;
+        closedBtn.className = "rm-text" + (loadedAny ? " on" : "") + (closedLoading ? " is-loading" : "");
+        closedBtn.textContent = closedLoading
+          ? "Loading closed\u2026"
+          : (loadedAny
+            ? ("Closed (" + (loadedRels.length + loadedCols.length) + " scope" + ((loadedRels.length + loadedCols.length) === 1 ? "" : "s") + ")")
+            : ("+ Closed (" + avail + ")"));
       } else {
         closedBtn.hidden = true;
       }
@@ -2345,9 +2463,13 @@
     var col = document.createElement("section");
     var assigned = 0;
     var open = 0;
+    var closedInCol = 0;
     var unestimated = 0;
     var i;
     for (i = 0; i < tasks.length; i++) {
+      if (isDoneForPlan(tasks[i])) {
+        closedInCol++;
+      }
       if (!isDoneForPlan(tasks[i])) {
         open++;
       }
@@ -2409,24 +2531,29 @@
       }
       window.setTimeout(drawLines, 360);
     });
-    var onlyBtn = document.createElement("button");
-    onlyBtn.type = "button";
-    onlyBtn.className = "rm-text";
-    onlyBtn.textContent = openOnly[release || ""] ? "Show all" : "Open only";
-    onlyBtn.title = "Show only open tasks in this release";
-    onlyBtn.addEventListener("click", function (event) {
-      event.stopPropagation();
-      var key = release || "";
-      openOnly[key] = !openOnly[key];
-      persistFolds();
-      render();
-    });
+    var onlyBtn = null;
+    if (!isWorkboard() || closedInCol > 0) {
+      onlyBtn = document.createElement("button");
+      onlyBtn.type = "button";
+      onlyBtn.className = "rm-text";
+      onlyBtn.textContent = openOnly[release || ""] ? "Show all" : "Open only";
+      onlyBtn.title = "Show only open tasks in this release";
+      onlyBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        var key = release || "";
+        openOnly[key] = !openOnly[key];
+        persistFolds();
+        render();
+      });
+    }
     row.appendChild(name);
     row.appendChild(kindEl);
     if (openDot) {
       row.appendChild(openDot);
     }
-    row.appendChild(onlyBtn);
+    if (onlyBtn) {
+      row.appendChild(onlyBtn);
+    }
     row.appendChild(chev);
     head.appendChild(row);
     var meta = document.createElement("div");
@@ -2839,6 +2966,26 @@
     }
     var idrow = document.createElement("div");
     idrow.className = "rm-idrow";
+    //<edit>
+    if (!task.locked && canEdit() && DATA.priorities && DATA.priorities.length) {
+      var prioBtn = document.createElement("button");
+      prioBtn.type = "button";
+      prioBtn.className = "rm-prio-btn";
+      prioBtn.style.setProperty("--prio-color", rail.color);
+      prioBtn.title = "Priority: " + (task.priority || "Normal") + " (click to change)";
+      prioBtn.setAttribute("aria-label", "Change priority for " + task.monogram);
+      prioBtn.innerHTML = '<span class="rm-prio-dot"></span>';
+      prioBtn.addEventListener("mousedown", function (event) {
+        event.stopPropagation();
+      });
+      prioBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        event.preventDefault();
+        openPriorityPop(task, prioBtn);
+      });
+      idrow.appendChild(prioBtn);
+    }
+    //</edit>
     idrow.appendChild(taskLink(task));
     if (task.hasRoadmap) {
       var badge = document.createElement("span");
@@ -3411,6 +3558,12 @@
           openStatusPop(task, card || menu);
         });
       }
+      if (DATA.priorities && DATA.priorities.length) {
+        addItem(iconPriority(), "Set priority", function () {
+          var card = cardNode(task.id);
+          openPriorityPop(task, card || menu);
+        });
+      }
       if (isWorkboard() && DATA.columns && DATA.columns.length) {
         addItem(iconColumn(), "Set column", function () {
           openColumnPicker(task);
@@ -3598,6 +3751,9 @@
   function iconStatus() {
     return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg>';
   }
+  function iconPriority() {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2.5v11"/><path d="M3.5 3h8.5l-2 3 2 3H3.5"/></svg>';
+  }
 
   function closeQuickPop() {
     if (quickPop && quickPop.parentNode) {
@@ -3733,7 +3889,7 @@
     pendingFlash = task.id;
     render();
     window.setTimeout(function () { flashCard(task.id); }, 60);
-    write({ action: "assign", taskId: task.id, ownerPHID: nextPhid }, function () {
+    write({ action: "assign", taskId: task.id, taskPhid: task.phid, ownerPHID: nextPhid }, function () {
       pendingFlash = 0;
       task.owner = prevOwner;
       task.ownerPHID = prevPhid;
@@ -3799,11 +3955,11 @@
             DATA.doneStatuses = resp.doneStatuses;
           }
           render();
-          toast(softNow
+          ping(softNow
             ? ('"' + statusDisp + '" restored to active open status')
             : ('"' + statusDisp + '" now treated as done for planning'));
         }).catch(function (err) {
-          toast((err && err.message) ? err.message : "Could not update done statuses", true);
+          ping((err && err.message) ? err.message : "Could not update done statuses");
         });
       });
       foot.appendChild(tBtn);
@@ -3827,11 +3983,72 @@
     pendingFlash = task.id;
     render();
     window.setTimeout(function () { flashCard(task.id); }, 60);
-    write({ action: "setStatus", taskId: task.id, status: stDef.value }, function () {
+    write({ action: "setStatus", taskId: task.id, taskPhid: task.phid, status: stDef.value }, function () {
       pendingFlash = 0;
       task.status = prevStatus;
       task.statusName = prevName;
       task.closed = prevClosed;
+      render();
+    });
+  }
+
+  function openPriorityPop(task, anchor) {
+    closeQuickPop();
+    closeFibPop();
+    var listData = DATA.priorities || [];
+    if (!listData.length) {
+      return;
+    }
+    var pop = document.createElement("div");
+    pop.className = "rm-quick-pop";
+    var hdr = document.createElement("div");
+    hdr.className = "rm-quick-head";
+    hdr.textContent = "Set priority \u00b7 " + task.monogram;
+    pop.appendChild(hdr);
+    var list = document.createElement("div");
+    list.className = "rm-quick-list";
+    var curVal = typeof task.priorityValue === "number" ? task.priorityValue : 50;
+    for (var i = 0; i < listData.length; i++) {
+      (function (pDef) {
+        var b = document.createElement("button");
+        b.type = "button";
+        var isCur = Number(pDef.value) === Number(curVal);
+        b.className = "rm-quick-item" + (isCur ? " is-current" : "");
+        var dot = document.createElement("span");
+        dot.className = "rm-prio-dot";
+        dot.style.background = priorityRail({ priorityValue: Number(pDef.value) }).color;
+        b.appendChild(dot);
+        b.appendChild(document.createTextNode((pDef.name || pDef.keyword) + (isCur ? "  \u00b7 current" : "")));
+        b.disabled = isCur;
+        b.addEventListener("click", function (event) {
+          event.stopPropagation();
+          closeQuickPop();
+          setTaskPriority(task, pDef);
+        });
+        list.appendChild(b);
+      })(listData[i]);
+    }
+    pop.appendChild(list);
+    (app || document.body).appendChild(pop);
+    positionQuickPop(pop, anchor);
+    quickPop = pop;
+  }
+
+  function setTaskPriority(task, pDef) {
+    if (!task || !pDef || !pDef.keyword) {
+      return;
+    }
+    var prevName = task.priority;
+    var prevVal = task.priorityValue;
+    task.priority = pDef.name || pDef.keyword;
+    task.priorityValue = Number(pDef.value);
+    pendingFlash = task.id;
+    render();
+    window.setTimeout(function () { flashCard(task.id); }, 60);
+    write({ action: "setPriority", taskId: task.id, taskPhid: task.phid, priority: pDef.keyword }, function () {
+      pendingFlash = 0;
+      task.priority = prevName;
+      task.priorityValue = prevVal;
       render();
     });
   }
@@ -3915,7 +4132,7 @@
     pendingFlash = task.id;
     render();
     window.setTimeout(function () { flashCard(task.id); }, 60);
-    write({ action: "setColumn", taskId: task.id, columnPHID: colDef.phid }, function () {
+    write({ action: "setColumn", taskId: task.id, taskPhid: task.phid, columnPHID: colDef.phid }, function () {
       pendingFlash = 0;
       task.columnPHID = prevPhid;
       task.columnName = prevName;
@@ -4180,7 +4397,9 @@
     clrBtn.addEventListener("click", function (event) {
       event.stopPropagation();
       closeQuickPop();
-      ping("Hiding closed tasks\u2026");
+      closedLoading = true;
+      render();
+      ping("Hiding closed tasks\u2026", true);
       write({ action: "reload", pattern: DATA.pattern || "", closedReleases: [], closedColumns: [] }, function () {});
     });
     var applyBtn = document.createElement("button");
@@ -4198,8 +4417,25 @@
         if (colChecks[m].checked) { cOut.push(colChecks[m].value); }
       }
       closeQuickPop();
-      ping(rOut.length || cOut.length ? "Loading closed tasks\u2026" : "Hiding closed tasks\u2026");
-      write({ action: "reload", pattern: DATA.pattern || "", closedReleases: rOut, closedColumns: cOut }, function () {});
+      if (cOut.length) {
+        openOnly = {};
+        persistFolds();
+      } else if (rOut.length) {
+        for (var ro = 0; ro < rOut.length; ro++) {
+          delete openOnly[rOut[ro]];
+        }
+        persistFolds();
+      }
+      closedLoading = true;
+      render();
+      ping(rOut.length || cOut.length ? "Loading closed tasks\u2026" : "Hiding closed tasks\u2026", true);
+      write({
+        action: "reload",
+        pattern: DATA.pattern || "",
+        closedReleases: rOut,
+        closedColumns: cOut,
+        visibleReleases: releaseNames()
+      }, function () {});
     });
     foot.appendChild(clrBtn);
     foot.appendChild(applyBtn);
@@ -5398,7 +5634,7 @@
       delete collapsedColumns[rel];
       changed = true;
     }
-    if (isClosed(task) && openOnly[rel]) {
+    if (isDoneForPlan(task) && openOnly[rel]) {
       delete openOnly[rel];
       changed = true;
     }
@@ -5607,7 +5843,7 @@
 
   function hiddenByOpenFilter(task) {
     var key = primaryRelease(task) || "";
-    return !!openOnly[key] && isClosed(task);
+    return !!openOnly[key] && isDoneForPlan(task);
   }
 
   function columnLevels(tasks) {
@@ -5893,7 +6129,7 @@
       DATA.closedAvailableCount = DATA.closedAvailableCount + 1;
     }
     render();
-    write({action: "close", taskId: task.id}, function () {
+    write({action: "close", taskId: task.id, taskPhid: task.phid}, function () {
       task.status = previousStatus;
       task.statusName = previousName;
       task.closed = previousClosed;
@@ -5918,6 +6154,9 @@
       if (!Array.isArray(bodyPayload.closedColumns) && DATA.closedLoaded && DATA.closedLoaded.columns) {
         bodyPayload.closedColumns = DATA.closedLoaded.columns;
       }
+      if (!Array.isArray(bodyPayload.visibleReleases) && bodyPayload.closedColumns && bodyPayload.closedColumns.length) {
+        bodyPayload.visibleReleases = releaseNames();
+      }
     }
     if (DATA.mode === "phabricator") {
       fetch(DATA.api, {
@@ -5935,15 +6174,19 @@
           throw new Error(body && body.error ? body.error : "Save failed");
         }
         if (body.graph && mySeq === writeSeq) {
+          closedLoading = false;
           adopt(body.graph);
         }
         if (mySeq === writeSeq) {
+          closedLoading = false;
           ping(bodyPayload.action === "reload" ? "Updated" : "Saved");
         }
       }).catch(function (error) {
+        closedLoading = false;
         if (onFail) {
           onFail();
         }
+        render();
         ping(error.message || "Could not save");
       });
       return;
@@ -5951,15 +6194,19 @@
     if (DATA.mode === "extension" && window.__rmExtensionBridge) {
       window.__rmExtensionBridge.mutate(bodyPayload).then(function (body) {
         if (body && body.graph && mySeq === writeSeq) {
+          closedLoading = false;
           adopt(body.graph);
         }
         if (mySeq === writeSeq) {
+          closedLoading = false;
           ping(bodyPayload.action === "reload" ? "Updated" : "Saved");
         }
       }).catch(function (error) {
+        closedLoading = false;
         if (onFail) {
           onFail();
         }
+        render();
         ping(error && error.message ? error.message : "Could not save");
       });
       return;
@@ -5998,6 +6245,9 @@
     }
     if (graph.statuses) {
       DATA.statuses = graph.statuses;
+    }
+    if (graph.priorities) {
+      DATA.priorities = graph.priorities;
     }
     if (graph.doneStatuses !== undefined) {
       DATA.doneStatuses = graph.doneStatuses;
@@ -6102,6 +6352,13 @@
         return null;
       }
       transactions = [{type: "status", value: String(payload.status)}];
+      objectId = task.phid;
+    } else if (payload.action === "setPriority") {
+      task = taskById(payload.taskId);
+      if (!task || !payload.priority) {
+        return null;
+      }
+      transactions = [{type: "priority", value: String(payload.priority)}];
       objectId = task.phid;
     } else if (payload.action === "setColumn") {
       task = taskById(payload.taskId);
@@ -7548,11 +7805,29 @@
     flushRun();
   }
 
-  function ping(message) {
+  function ping(message, sticky) {
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+      toastTimer = null;
+    }
     toast.hidden = false;
-    toast.textContent = message;
-    window.setTimeout(function () {
-      toast.hidden = true;
-    }, 2400);
+    toast.className = "rm-toast" + (sticky ? " is-loading" : "");
+    toast.innerHTML = "";
+    if (sticky) {
+      var sp = document.createElement("span");
+      sp.className = "rm-spin";
+      sp.setAttribute("aria-hidden", "true");
+      toast.appendChild(sp);
+    }
+    var txt = document.createElement("span");
+    txt.textContent = message;
+    toast.appendChild(txt);
+    if (!sticky) {
+      toastTimer = window.setTimeout(function () {
+        toast.hidden = true;
+        toast.className = "rm-toast";
+        toastTimer = null;
+      }, 2400);
+    }
   }
 })();

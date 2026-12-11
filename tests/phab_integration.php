@@ -527,10 +527,12 @@ try {
     $st_graph = RoadmapGraph::load($actor, $st_root->getID());
     t_assert(
       !empty($st_graph['statuses'])
+        && !empty($st_graph['priorities'])
         && is_array($st_graph['tags'])
         && $st_graph['doneStatuses'] === array('progress'),
-      'RoadmapGraph::load exposes statuses, tags, and roadmap.done-statuses');
+      'RoadmapGraph::load exposes statuses, priorities, tags, and roadmap.done-statuses');
 
+    RoadmapGraph::setPriority($actor, $st_child_open->getID(), 'unbreak');
     $after_carry = RoadmapGraph::carryover($actor, $st_root->getID(), '2.110', '2.120');
     $by_id = array();
     foreach ($after_carry['tasks'] as $tr) {
@@ -539,8 +541,9 @@ try {
     t_assert(
       $by_id[$st_child_done->getID()]['status'] === 'progress'
         && $by_id[$st_child_done->getID()]['releases'] === array('2.110')
-        && $by_id[$st_child_open->getID()]['releases'] === array('2.120'),
-      'setStatus updates task status and carryover skips tasks matching roadmap.done-statuses');
+        && $by_id[$st_child_open->getID()]['releases'] === array('2.120')
+        && (int)$by_id[$st_child_open->getID()]['priorityValue'] === 100,
+      'setStatus, setPriority, and carryover skip tasks matching roadmap.done-statuses');
   } finally {
     unset($env2);
   }

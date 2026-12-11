@@ -10,6 +10,7 @@
   var triggerDays = params.get("triggerDays") || "";
   var activeClosedReleases = [];
   var activeClosedColumns = [];
+  var activeVisibleReleases = [];
 
   var statusEl = document.getElementById("rm-ext-status");
   var appEl = document.getElementById("rm-app");
@@ -119,12 +120,18 @@
             if (Array.isArray(p.closedColumns)) {
               activeClosedColumns = p.closedColumns.slice();
             }
+            if (Array.isArray(p.visibleReleases)) {
+              activeVisibleReleases = p.visibleReleases.slice();
+            }
           } else {
             if (!Array.isArray(p.closedReleases) && activeClosedReleases.length) {
               p.closedReleases = activeClosedReleases.slice();
             }
             if (!Array.isArray(p.closedColumns) && activeClosedColumns.length) {
               p.closedColumns = activeClosedColumns.slice();
+            }
+            if (!Array.isArray(p.visibleReleases) && activeVisibleReleases.length) {
+              p.visibleReleases = activeVisibleReleases.slice();
             }
           }
           return sendBg({

@@ -106,6 +106,12 @@ final class RoadmapAPIController extends PhabricatorController {
             (int)idx($payload, 'taskId'),
             idx($payload, 'status'));
           $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
+        } else if ($action === 'setPriority') {
+          RoadmapGraph::setPriority(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            idx($payload, 'priority'));
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
         } else if ($action === 'markRoadmap') {
           $eff_pattern = RoadmapGraph::releasePatternFor($viewer, $id, $pattern);
           RoadmapGraph::markRoadmap(

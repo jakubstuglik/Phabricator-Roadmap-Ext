@@ -469,6 +469,37 @@ button, input { font: inherit; color: inherit; }
 .rm-card.rm-hot { box-shadow: inset 0 0 0 1px #fecaca; }
 
 .rm-idrow { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.rm-prio-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0 -2px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.rm-prio-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+.rm-prio-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+  background: var(--prio-color, #2563eb);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12);
+}
+.rm-prio-btn:hover .rm-prio-dot {
+  transform: scale(1.15);
+}
 .rm-id { color: var(--faint); font-size: 12px; }
 .rm-badge {
   font-size: 10px;
@@ -696,12 +727,37 @@ button, input { font: inherit; color: inherit; }
   position: fixed;
   left: 16px;
   bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   background: #1f2430;
   color: #fff;
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
   z-index: 30;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .25);
+}
+.rm-toast[hidden] { display: none; }
+.rm-toast.is-loading {
+  background: #1d4ed8;
+}
+.rm-spin {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .32);
+  border-top-color: #fff;
+  display: inline-block;
+  flex: 0 0 13px;
+  animation: rm-spin .75s linear infinite;
+}
+@keyframes rm-spin {
+  to { transform: rotate(360deg); }
+}
+#rm-closed-btn.is-loading {
+  opacity: .75;
+  cursor: progress;
 }
 
 .rm-modal-backdrop {

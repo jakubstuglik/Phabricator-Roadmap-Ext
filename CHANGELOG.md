@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-11
+
+### Added
+- **Global `Show all` / `Open only` Toolbar Toggle (Shared Board UI):**
+  - Added a board-wide **`Show all` / `Open only`** button in the top-right toolbar right before **`First level`** to reveal or hide closed and soft-closed tasks across all release columns in a single click (automatically hidden on Workboards when no closed/soft-closed tasks exist, along with per-column buttons on columns without them).
+- **2-Click Priority Picker — Card Top-Left Button & Context Menu (`Set priority`) (PHP Server Extension + Chrome Extension):**
+  - Added a compact priority-colored button (`.rm-prio-btn`) at the top-left of every editable card and a **`Set priority`** action in the task right-click context menu.
+  - Populated from Phabricator's live priority config (`ManiphestTaskPriority::getConfig()` / `maniphest.priority.search`) and saves via `action: "setPriority"` across both Phabricator PHP server extension, Chrome extension, and standalone `--edit` exports.
+- **Sticky Loading Indicator for Workboard Closed-Task Loading:**
+  - Bottom-left toast now displays a persistent animated spinner (`Loading closed…`) for the full request duration and `#rm-closed-btn` enters a loading state until data arrives.
+
+### Fixed
+- **Workboard `+ Closed` Loading on 500-Task Boards, Visible-Release Scoping & Coherent Open/Closed Filtering (PHP Extension + Chrome Extension):**
+  - Gave explicitly requested `+ Closed` tasks their own dedicated 200-task budget independent of the 500-open-task cap (fixing `+ Closed` loading 0 tasks and resetting checkboxes on busy 500-open-task Workboards), added server-side `columnPHIDs` + newest-first ordering for `Done` / `Archived` columns, and scoped column-based closed loading strictly to visible release bands (plus `No release`).
+  - Loading closed tasks via `+ Closed` now automatically reveals them (clearing `Open only` for loaded scopes), and clicking an empty Workboard column filter pill such as `Done (0)` or `Archived (0)` automatically loads closed tasks for that column (and clicking a column whose tasks are hidden by `Open only`, such as `To Deploy`, automatically turns off `Open only` so it never shows an empty board).
+  - Fixed `TypeError: toast is not a function` when using the 1-click soft-closed status toggle inside the Status popover.
+- **Soft-Closed Statuses Hidden Under `Open only`:**
+  - Tasks in statuses configured as done-for-planning / soft-closed (e.g. `todeploy`) are now hidden when **`Open only`** is active (matching the column `open` count badge 1-to-1) and revealed with muted grey text (no strikethrough) under **`Show all`**.
+- **Faster Single-Task Mutations on Large Workboards (Chrome Extension):**
+  - Direct task edits (`setPriority`, `setStatus`, `assign`, `setColumn`, `close`) now send `maniphest.edit` immediately using the card's `taskPhid` instead of pre-crawling the full Workboard before writing, cutting write latency dramatically on 500-task boards.
+- **Chrome Web Store API v2 Auto-Publish Workflow:**
+  - Migrated `.github/workflows/chrome-web-store.yml` from deprecated v1.1 endpoints to **Chrome Web Store API v2** (`chromewebstore.googleapis.com/upload/v2/...` + `:publish` + async `:fetchStatus` polling) with Google Cloud Service Account authentication.
+
 ## [1.6.0] - 2026-12-07
 
 ### Added

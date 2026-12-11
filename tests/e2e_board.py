@@ -1183,6 +1183,13 @@ def run_standalone_tests(browser):
             {"value": "todeploy", "name": "Todeploy", "closed": False},
             {"value": "resolved", "name": "Done", "closed": True},
         ],
+        "priorities": [
+            {"value": 100, "keyword": "unbreak", "name": "Unbreak Now!", "color": "pink"},
+            {"value": 90, "keyword": "triage", "name": "Needs Triage", "color": "violet"},
+            {"value": 80, "keyword": "high", "name": "High", "color": "red"},
+            {"value": 50, "keyword": "normal", "name": "Normal", "color": "orange"},
+            {"value": 25, "keyword": "low", "name": "Low", "color": "yellow"},
+        ],
         "doneStatuses": ["todeploy"],
         "conduit": {"endpoint": "https://phab.example", "token": "t", "capacityField": "custom.roadmap.capacity", "daysField": "points"},
         "releases": [
@@ -1202,10 +1209,16 @@ def run_standalone_tests(browser):
     page.wait_for_timeout(150)
     install_edit_hooks()
 
-    # Unfold past 2.111 and 2.110 (with Show all on 2.110) so both T2 and T3 are visible
+    # Unfold past 2.111 and 2.110 (with Show all on both so closed T2 and soft-closed T3 are visible)
     page.locator('.rm-col[data-release="2.111"] .rm-col-head .rm-chev').click()
     page.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-chev').click()
     page.wait_for_timeout(120)
+    # Before clicking Show all on 2.111, soft-closed T3 is hidden by Open only!
+    t_assert(
+        page.locator('.rm-card[data-id="3"]').count() == 0,
+        "Soft-closed Todeploy T3 is hidden when Open only is active on 2.111",
+    )
+    page.locator('.rm-col[data-release="2.111"] .rm-col-head .rm-text').click()
     page.locator('.rm-col[data-release="2.110"] .rm-col-head .rm-text').click()
     page.wait_for_timeout(120)
 
@@ -1263,6 +1276,9 @@ def run_standalone_tests(browser):
     )
 
     # 4. Status pill displays custom statusName and clicking opens 2-click inline Status picker!
+    # First click Show all on 2.112 so T4 stays visible after becoming soft-closed Todeploy!
+    page.locator('.rm-col[data-release="2.112"] .rm-col-head .rm-text').click()
+    page.wait_for_timeout(80)
     t_assert(
         (page.locator('.rm-card[data-id="4"] .rm-status-pill').text_content() or "").strip() == "Sprint",
         "Card displays custom status pill (Sprint)",
@@ -1275,6 +1291,64 @@ def run_standalone_tests(browser):
         (page.locator('.rm-card[data-id="4"] .rm-status-pill').text_content() or "").strip() == "Todeploy"
         and page.locator('.rm-card[data-id="4"].rm-soft-closed').count() == 1,
         "2-click inline Status picker changes T4 to Todeploy and applies soft-closed styling immediately",
+    )
+
+    # 5. Global toolbar "Show all" / "Open only" toggle placed before "First level" toggles closed & soft-closed tasks across all releases!
+    g_btn = page.locator("#rm-show-all-global")
+    t_assert(
+        g_btn.count() == 1
+        and (g_btn.text_content() or "").strip() == "Open only"
+        and page.locator('.rm-card[data-id="2"]').count() == 1
+        and page.locator('.rm-card[data-id="3"]').count() == 1,
+        "Global toolbar shows 'Open only' once all columns are showing closed & soft-closed tasks",
+    )
+    g_btn.click()
+    page.wait_for_timeout(80)
+    t_assert(
+        (g_btn.text_content() or "").strip() == "Show all"
+        and page.locator('.rm-col[data-release="2.111"] .rm-col-head .rm-text').text_content().strip() == "Show all"
+        and page.locator('.rm-card[data-id="2"]').count() == 0
+        and page.locator('.rm-card[data-id="3"]').count() == 0,
+        "Clicking global 'Open only' hides closed T2 and soft-closed T3 across all releases and switches buttons to 'Show all'",
+    )
+    g_btn.click()
+    page.wait_for_timeout(80)
+    t_assert(
+        (g_btn.text_content() or "").strip() == "Open only"
+        and page.locator('.rm-card[data-id="2"]').count() == 1
+        and page.locator('.rm-card[data-id="3"]').count() == 1,
+        "Clicking global 'Show all' reveals both closed T2 and soft-closed T3 across all releases",
+    )
+
+    # 6. Top-left priority button and task context menu "Set priority" open priority popover and update priority live!
+    t4_prio_btn = page.locator('.rm-card[data-id="4"] .rm-prio-btn')
+    t_assert(
+        t4_prio_btn.count() == 1,
+        "Editable card renders compact top-left priority button (.rm-prio-btn)",
+    )
+    t4_prio_btn.click()
+    page.wait_for_timeout(80)
+    page.locator(".rm-quick-pop .rm-quick-item", has_text="Unbreak Now!").click()
+    page.wait_for_timeout(120)
+    t4_rail_w = page.evaluate("() => document.querySelector('.rm-card[data-id=\"4\"]').style.borderLeftWidth")
+    t_assert(
+        t4_rail_w == "8px",
+        f"Clicking top-left priority button and choosing Unbreak Now! updates T4 rail immediately (got {t4_rail_w!r})",
+    )
+    page.locator('.rm-card[data-id="4"]').click(button="right")
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator("#rm-menu button", has_text="Set priority").count() == 1,
+        "Task context menu includes 'Set priority' item",
+    )
+    page.locator("#rm-menu button", has_text="Set priority").click()
+    page.wait_for_timeout(80)
+    page.locator(".rm-quick-pop .rm-quick-item", has_text="Low").click()
+    page.wait_for_timeout(120)
+    t4_rail_low = page.evaluate("() => document.querySelector('.rm-card[data-id=\"4\"]').style.borderLeftWidth")
+    t_assert(
+        t4_rail_low == "3px",
+        f"Choosing Low via context menu 'Set priority' updates T4 rail immediately (got {t4_rail_low!r})",
     )
     ctx.close()
 

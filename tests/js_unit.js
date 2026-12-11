@@ -527,6 +527,23 @@ async function run() {
     assert.deepStrictEqual(edits[1].transactions, [{ type: "column", value: ["PHID-PCOL-2"] }]);
     assert.ok(edits[2].transactions[0].value.indexOf('RoadmapPhabricatorRender releases:"REL (2.#)"') !== -1);
     assert.deepStrictEqual(edits[3].transactions, [{ type: "parents.set", value: ["PHID-TASK-EXT"] }]);
+
+    // Closed column loading uses server-side columnPHIDs + order:"newest" and populates closedLoaded.columns
+    var sawColFilter = false;
+    var mockClosedCall = async function (method, params) {
+      if (method === "maniphest.search" && params.constraints && params.constraints.columnPHIDs) {
+        sawColFilter = params.order === "newest" && params.constraints.columnPHIDs[0] === "PHID-PCOL-1";
+      }
+      return mockCall(method, params);
+    };
+    var wgClosed = await cg.loadWorkboardGraph(mockClosedCall, 10, {
+      baseUrl: "https://phab.example",
+      patterns: ["REL (2.#)"],
+      closedColumns: ["PHID-PCOL-1"]
+    });
+    assert.strictEqual(sawColFilter, true, "closedColumns queries maniphest.search with columnPHIDs and order:newest");
+    assert.deepStrictEqual(wgClosed.closedLoaded.columns, ["PHID-PCOL-1"]);
+    assert.ok(wgClosed.tasks.some(function (t) { return t.id === 199 && t.closed; }), "Closed task T199 loaded for requested column");
   });
 
   await test("pinnedTaskIds and roadmapTags mark tasks with hasRoadmap=true in task & workboard graphs", async function () {
@@ -919,6 +936,15 @@ async function run() {
           statusMap: { open: "Open", sprint: "Sprint", todeploy: "Todeploy", resolved: "Done" }
         };
       }
+      if (method === "maniphest.priority.search") {
+        return {
+          data: [
+            { value: 100, keywords: ["unbreak"], name: "Unbreak Now!", color: "pink" },
+            { value: 80, keywords: ["high"], name: "High", color: "red" },
+            { value: 50, keywords: ["normal"], name: "Normal", color: "orange" }
+          ]
+        };
+      }
       if (method === "project.query") {
         return {
           data: {
@@ -963,6 +989,8 @@ async function run() {
       doneStatuses: ["To Deploy"]
     });
     assert.strictEqual(g.statuses.length, 4);
+    assert.strictEqual(g.priorities.length, 3);
+    assert.strictEqual(g.priorities[0].keyword, "unbreak");
     assert.deepStrictEqual(g.doneStatuses, ["To Deploy"]);
     assert.strictEqual(g.daysUnit, "pts");
     var t2 = g.tasks.find(function (t) { return t.id === 2; });
@@ -986,6 +1014,13 @@ async function run() {
       patterns: ["2.#"]
     });
     assert.deepStrictEqual(edits[1].transactions, [{ type: "status", value: "todeploy" }]);
+
+    // setPriority writes priority transaction
+    await cg.applyMutation(mockCall, 1, { action: "setPriority", taskId: 3, priority: "unbreak" }, {
+      baseUrl: "https://phab.example",
+      patterns: ["2.#"]
+    });
+    assert.deepStrictEqual(edits[2].transactions, [{ type: "priority", value: "unbreak" }]);
 
     // Migration commands include roadmap.done-statuses
     var cmds = cg.buildServerConfigCommands({ patterns: ["2.#"], doneStatuses: ["todeploy", "qa"] });

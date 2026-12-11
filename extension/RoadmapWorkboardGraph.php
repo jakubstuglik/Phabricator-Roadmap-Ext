@@ -9,6 +9,7 @@
 final class RoadmapWorkboardGraph {
 
   const MAX_WORKBOARD_TASKS = 500;
+  const MAX_CLOSED_TASKS = 200;
 
   public static function load(
     PhabricatorUser $viewer,
@@ -119,10 +120,23 @@ final class RoadmapWorkboardGraph {
     $closed_columns = isset($options['closedColumns']) && is_array($options['closedColumns'])
       ? $options['closedColumns']
       : array();
+    $visible_releases = isset($options['visibleReleases']) && is_array($options['visibleReleases'])
+      ? $options['visibleReleases']
+      : array();
+    $vis_rel_phid_set = array();
+    foreach ($visible_releases as $vr_name) {
+      if (isset($release_by_name[$vr_name])) {
+        $vis_rel_phid_set[$release_by_name[$vr_name]['phid']] = true;
+      }
+    }
+    $all_rel_phid_set = array();
+    foreach ($release_by_name as $r_info) {
+      $all_rel_phid_set[$r_info['phid']] = true;
+    }
     $loaded_closed_releases = array();
     $loaded_closed_columns = array();
 
-    $remaining = self::MAX_WORKBOARD_TASKS - count($tasks);
+    $remaining = self::MAX_CLOSED_TASKS;
     if ($remaining > 0 && $closed_statuses && ($closed_releases || $closed_columns)) {
       $filter_phids = array();
       foreach ($closed_releases as $rname) {
@@ -144,6 +158,7 @@ final class RoadmapWorkboardGraph {
             PhabricatorQueryConstraint::OPERATOR_OR,
             $filter_phids)
           ->withStatuses($closed_statuses)
+          ->setOrder(ManiphestTaskQuery::ORDER_MODIFIED)
           ->needProjectPHIDs(true)
           ->setLimit($remaining + 1);
         $extra = $q->execute();
@@ -151,12 +166,16 @@ final class RoadmapWorkboardGraph {
           $extra = array_slice($extra, 0, $remaining, true);
           $truncated = true;
         }
+        $added_rel = 0;
         foreach ($extra as $et) {
+          if (!isset($tasks[$et->getPHID()])) {
+            $added_rel++;
+          }
           $tasks[$et->getPHID()] = $et;
         }
+        $remaining = max(0, $remaining - $added_rel);
       }
 
-      $remaining = self::MAX_WORKBOARD_TASKS - count($tasks);
       if ($remaining > 0 && $closed_columns) {
         $valid_cols = array();
         foreach ($closed_columns as $cphid) {
@@ -183,6 +202,7 @@ final class RoadmapWorkboardGraph {
               ->setViewer($viewer)
               ->withPHIDs(array_values($col_obj_phids))
               ->withStatuses($closed_statuses)
+              ->setOrder(ManiphestTaskQuery::ORDER_MODIFIED)
               ->needProjectPHIDs(true)
               ->setLimit($remaining + 1)
               ->execute();
@@ -191,6 +211,22 @@ final class RoadmapWorkboardGraph {
               $truncated = true;
             }
             foreach ($extra_col as $ec) {
+              if ($vis_rel_phid_set) {
+                $has_any_rel = false;
+                $in_vis_rel = false;
+                foreach ($ec->getProjectPHIDs() as $ec_pphid) {
+                  if (isset($all_rel_phid_set[$ec_pphid])) {
+                    $has_any_rel = true;
+                    if (isset($vis_rel_phid_set[$ec_pphid])) {
+                      $in_vis_rel = true;
+                      break;
+                    }
+                  }
+                }
+                if ($has_any_rel && !$in_vis_rel) {
+                  continue;
+                }
+              }
               $tasks[$ec->getPHID()] = $ec;
             }
           }
@@ -440,6 +476,7 @@ final class RoadmapWorkboardGraph {
       'tags' => $all_tags,
       'users' => RoadmapGraph::listActiveUsers($viewer),
       'statuses' => RoadmapGraph::listStatuses(),
+      'priorities' => RoadmapGraph::listPriorities(),
       'doneStatuses' => RoadmapGraph::doneStatuses(),
       'releases' => $release_projects,
       'tasks' => $records,

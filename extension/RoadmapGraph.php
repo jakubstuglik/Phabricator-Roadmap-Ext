@@ -248,6 +248,7 @@ final class RoadmapGraph {
       'tags' => $all_tags,
       'users' => self::listActiveUsers($viewer),
       'statuses' => self::listStatuses(),
+      'priorities' => self::listPriorities(),
       'doneStatuses' => $done_statuses,
       'daysLabel' => $days_label ? $days_label : 'Fibonacci days',
       'truncated' => $truncated,
@@ -278,6 +279,55 @@ final class RoadmapGraph {
       id(new ManiphestTransaction())
         ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
         ->setNewValue($status_key),
+    ));
+  }
+
+  public static function listPriorities() {
+    $config = ManiphestTaskPriority::getConfig();
+    $out = array();
+    foreach ($config as $code => $spec) {
+      if (!is_array($spec) || !empty($spec['disabled'])) {
+        continue;
+      }
+      $keywords = isset($spec['keywords']) && is_array($spec['keywords'])
+        ? array_values($spec['keywords'])
+        : array();
+      $kw = $keywords ? (string)$keywords[0] : '';
+      if ($kw === '') {
+        continue;
+      }
+      $out[] = array(
+        'value' => (int)$code,
+        'keyword' => $kw,
+        'name' => isset($spec['name']) ? (string)$spec['name'] : $kw,
+        'color' => isset($spec['color']) ? (string)$spec['color'] : '',
+      );
+    }
+    usort($out, array('RoadmapGraph', 'comparePriorities'));
+    return $out;
+  }
+
+  public static function comparePriorities(array $a, array $b) {
+    if ($b['value'] === $a['value']) {
+      return 0;
+    }
+    return ($b['value'] > $a['value']) ? 1 : -1;
+  }
+
+  public static function setPriority(PhabricatorUser $viewer, $task_id, $priority_keyword) {
+    $kw = trim((string)$priority_keyword);
+    if ($kw === '') {
+      throw new Exception(pht('Priority keyword is required.'));
+    }
+    $resolved = ManiphestTaskPriority::getTaskPriorityFromKeyword($kw);
+    if ($resolved === null) {
+      throw new Exception(pht('Unknown priority "%s".', $kw));
+    }
+    $task = self::needTask($viewer, $task_id);
+    self::apply($viewer, $task, array(
+      id(new ManiphestTransaction())
+        ->setTransactionType(ManiphestTaskPriorityTransaction::TRANSACTIONTYPE)
+        ->setNewValue($kw),
     ));
   }
 

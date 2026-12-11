@@ -30,6 +30,7 @@ final class RoadmapWorkboardAPIController extends PhabricatorController {
         $load_options = array(
           'closedReleases' => is_array(idx($payload, 'closedReleases')) ? $payload['closedReleases'] : array(),
           'closedColumns' => is_array(idx($payload, 'closedColumns')) ? $payload['closedColumns'] : array(),
+          'visibleReleases' => is_array(idx($payload, 'visibleReleases')) ? $payload['visibleReleases'] : array(),
         );
 
         $action = idx($payload, 'action');
@@ -70,6 +71,12 @@ final class RoadmapWorkboardAPIController extends PhabricatorController {
             $viewer,
             (int)idx($payload, 'taskId'),
             idx($payload, 'status'));
+          $graph = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
+        } else if ($action === 'setPriority') {
+          RoadmapGraph::setPriority(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            idx($payload, 'priority'));
           $graph = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
         } else if ($action === 'setColumn') {
           RoadmapGraph::setColumn(

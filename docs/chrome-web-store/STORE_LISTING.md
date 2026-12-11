@@ -102,15 +102,18 @@ This directory contains everything needed to publish **Phabricator Roadmap** to 
 
 ---
 
-## Optional: Automating Future Updates via GitHub Actions
+## Optional: Automating Future Updates via GitHub Actions (Chrome Web Store API v2)
 
-Once your extension is published once and has a **32-character Extension ID** (shown in the Developer Dashboard URL), you can enable automatic uploads on every `v*.*.*` git tag using `.github/workflows/chrome-web-store.yml`:
+Once your extension is published once, you can enable automatic uploads on every `v*.*.*` git tag using `.github/workflows/chrome-web-store.yml` (using **Chrome Web Store API v2** + a Google Cloud Service Account — no expiring OAuth refresh tokens):
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Chrome Web Store API**.
-2. Create an OAuth 2.0 Desktop Client ID (`Client ID` + `Client Secret`) and generate a `Refresh Token` with scope `https://www.googleapis.com/auth/chromewebstore`.
-3. In your GitHub repo **Settings → Secrets and variables → Actions**, add:
-   - `CWS_EXTENSION_ID`
-   - `CWS_CLIENT_ID`
-   - `CWS_CLIENT_SECRET`
-   - `CWS_REFRESH_TOKEN`
-4. Push a version tag (`git tag v1.6.1 && git push --tags`) or trigger **Actions → Publish Chrome Extension to Chrome Web Store** manually.
+1. In [Google Cloud Console](https://console.cloud.google.com/), create (or select) a project and enable **Chrome Web Store API**.
+2. Go to **IAM & Admin → Service Accounts → + Create Service Account** (e.g. `cws-publisher`), copy its email (`...@...iam.gserviceaccount.com`), open the **Keys** tab → **Add Key → Create new key → JSON** and download the JSON file.
+3. In the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) → **Account**:
+   - Copy your **Publisher ID** (UUID shown on the Account page).
+   - Add your service account email under **API access / Service account** and save.
+   - Copy your **32-character Extension ID** from the extension's Dashboard URL.
+4. In your GitHub repo **Settings → Secrets and variables → Actions**, add these **3 secrets**:
+   - `CWS_PUBLISHER_ID` — your Publisher ID from the Account page
+   - `CWS_EXTENSION_ID` — your 32-character Extension ID
+   - `CWS_SERVICE_ACCOUNT_JSON` — the full contents of the downloaded Service Account JSON key file
+5. Push a version tag (`git tag v1.7.0 && git push --tags`) or trigger **Actions → Publish Chrome Extension to Chrome Web Store** manually (`workflow_dispatch`).
