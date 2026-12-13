@@ -1,6 +1,10 @@
 # Phabricator Roadmap
 
-A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **zero database migrations** and **zero edits to core Phabricator files**. Maniphest tasks, subtask edges, project tags, and custom fields remain the single source of truth.
+A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — available **both** as a **[Chrome Web Store extension](#chrome--chromium-extension-no-server-install-required)** (zero server-side installation, talks directly to Phabricator via Conduit API) and as a **drop-in [Phabricator server extension](#install-on-an-existing-phabricator)** (zero database migrations and zero edits to core Phabricator files), plus a standalone HTML snapshot exporter. Maniphest tasks, subtask edges, project tags, and custom fields always remain the single source of truth.
+
+> **Choose how to install:**
+> - **Individual / zero-server setup (Recommended to start):** Install **[Phabricator Roadmap on the Chrome Web Store](https://chromewebstore.google.com/detail/phabricator-roadmap/pklbbhkfamiapjbppjeccljhhaioonbb)** (automatic updates, works on any stock Phabricator via Conduit API — or [load unpacked in Developer Mode](#option-b-manual--developer-mode-install-unpacked)).
+> - **Team-wide server setup:** Drop `extension/` + `lib/` into your Phabricator server's `src/extensions/` ([server install steps](#install-on-an-existing-phabricator)) — includes a 1-click migration tool in Chrome extension Settings to transfer local pins, capacities, and config when you upgrade.
 
 ![Roadmap board rendered directly inside a Phabricator task description (T35 Quality program), replacing the stock task graph.](docs/screenshots/embedded-task.png)
 
@@ -8,7 +12,7 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 
 - **Zero-schema Maniphest embed:** Add the single line `RoadmapPhabricatorRender` to any task description to render its interactive release board in place, hide the stock Related Objects task graph, and fold noisy non-comment history updates while leaving comments untouched.
 - **Workboard Roadmap & PM Planning Mode:** Open any Phabricator project workboard (workflow or backlog with 200–600+ tasks) as an interactive release roadmap via the **`Roadmap View`** button on `/project/board/<id>/` (navigating to `/roadmap/board/<id>/` in the server extension, or toggling an inline full-viewport overlay in the Chrome extension). Includes dynamic workboard column filter pills, tag & `Needs Triage` / `Unassigned` / `Roadmaps` filters, independently scrollable release bands, `No release` triage sorting, a scoped **`+ Closed (N)`** loader, a remembered **Current Release** selector, auto-detected release patterns (including spaces/parentheses like `REL (2.#)`), and **`+ New Roadmap`** creation.
-- **2-click inline Assignment, Column Move, `Set parent…` & `Mark as Roadmap`:** Click any card's owner badge (or right-click → **Assign to…**) to reassign tasks in two clicks; click a workboard card's column badge to move workboard columns; use **Set parent…** for searchable reparenting/detaching across large boards; and use **Mark as Roadmap** to promote any task into a roadmap epic.
+- **2-click inline Assignment, Status, Priority, Column Move, `Set parent…` & `Mark as Roadmap`:** Click any card's owner badge (or right-click → **Assign to…**) to reassign tasks; click any card's status pill (or right-click → **Set status**) to change status; click the compact priority dot at the top-left of any card (or right-click → **Set priority**) to change priority; click a workboard card's column badge to move workboard columns; use **Set parent…** for searchable reparenting/detaching across large boards; and use **Mark as Roadmap** to promote any task into a roadmap epic.
 - **Executive health & risk strip:** A live progress bar in the header summarizes overall completion (`done / total (%) · Xd open`) alongside a clickable **`⚠ N risks`** pill (highlighting backward dependencies, overdue deadlines, and open spillover sitting in past releases).
 - **Instant search & quick filter bar:** Press `/` (or click the search box) to filter by title, `T`-number, owner, status, or release, or toggle one-click chips (**Unestimated**, **Hot / Blocked**, **Stale**, **Risks**) and an **All owners** dropdown. Non-matching cards dim cleanly while folded past-release bands and collapsed parent nests automatically unfold to reveal every matching card — and fold back when you clear the filter.
 - **1-click "Carry Over Spillover" on past releases:** When a past release band still has open tasks, click the **`↪ Move N to <current>`** pill in the band header (or right-click the band → **Move N open tasks to `<current>`**) to move all open spillover tasks to the current release in one shot across Phabricator embedded, Chrome extension, and standalone `--edit` modes.
@@ -16,11 +20,11 @@ A release roadmap board for stock Phabricator (2021 stable, PHP 5.6) — with **
 - **Aging / Stale Task Indicator (`⏳ Nd`):** Automatically flags open tasks with no updates in 14+ days (stronger accent at 30+ days) using Phabricator's `dateModified`, adds a dedicated **Stale** filter chip, and displays the exact last-updated date and age in the `+` task details panel (`LOCKED` tasks never leak timestamps).
 - **Release bands, capacity & overload alerts:** Releases are ordinary Phabricator project tags (defaults to `Sprint-*`, configurable site-wide via `roadmap.release-pattern` or per board with simple wildcards like `releases:2.#` or `releases:2.100,2.120,2.140`). Release columns and pickers are automatically windowed around the current release (at most **2 past** and **10 future** releases, while always keeping older releases that still have open work, plus a filterable **Show all releases** option in `Set release`). Each band tracks open count, assigned days vs. capacity, crimson **`+Xd over`** overload badges, clickable **`N unest.`** pills, and a discoverable **`+ Add task`** footer button.
 - **Backward cross-release dependency alarms & drag guardrail:** Whenever a subtask is scheduled in a *later* release than its parent (or a parent depends on a later release), the board draws a crimson dashed dependency arc (even across non-adjacent open columns), tags the card **`⚠ Back dep`**, and warns you live while dragging if a drop would introduce a backward dependency.
-- **Custom status pills, 2-click Status picker & soft-closed ("Done-for-Planning") statuses:** Every card shows its live Maniphest status (`Sprint`, `Doing`, `Todeploy`, `Onhold`, `Done`, etc.) as a color-coded pill — click it (or right-click → **Set status**) to change status in two clicks. Configure open dev-complete statuses like `todeploy` (`roadmap.done-statuses` on Phabricator or **Done-for-Planning Statuses** in Chrome extension Settings) so they render muted grey without strikethrough, stay visible under `Open only`, count toward done progress, and never trigger spillover alarms or `Move to <current>` carryover.
+- **Custom status pills, 2-click Status picker & soft-closed ("Done-for-Planning") statuses:** Every card shows its live Maniphest status (`Sprint`, `Doing`, `Todeploy`, `Onhold`, `Done`, etc.) as a color-coded pill — click it (or right-click → **Set status**) to change status in two clicks. Configure open dev-complete statuses like `todeploy` (`roadmap.done-statuses` on Phabricator, **Done-for-Planning Statuses** in Chrome extension Settings, or via the 1-click toggle inside the Status popover) so they render muted grey without strikethrough, hide cleanly under **`Open only`** (revealed via per-column or global **`Show all`**), count toward done progress, and never trigger spillover alarms or `Move to <current>` carryover.
 - **Project tags on task & workboard views:** Cards show non-release project tags (and populate the **All tags** filter dropdown). On single-task roadmaps, tags shared identically across all tasks are hidden by default to reduce clutter, with a **`Show common tags (N)`** toggle button in the filter bar.
 - **2-click inline Fibonacci estimation & subtree rollups:** Click any card's effort badge (`3d` or `+d`) to pick a Fibonacci estimate (`— 1 2 3 5 8 13 21`) in two clicks without opening a dialog. Parent cards with subtasks display a subtle subtree progress bar (`done/total · Xd` open effort).
 - **Hover blast-radius spotlight, Compact density & keyboard shortcuts:** Hover any card to spotlight its connected dependency neighborhood (ancestors, descendants, and wires), press **`W`** for **Workload**, press **`C`** (or click **Compact**) for a high-density executive view, and press **`?`** to view keyboard shortcuts (`/` search, `W` workload, `C` compact, `Esc` clear/close, `Right-click / Ctrl / Esc` cancel drag).
-- **Clean first-load defaults:** Fresh loads start in **First level** (same-release subtasks folded), past releases folded into 40px vertical rails, and **Open only** enabled across every release band.
+- **Clean first-load defaults & global `Show all` / `Open only`:** Fresh loads start in **First level** (same-release subtasks folded), past releases folded into 40px vertical rails, and **Open only** enabled across every release band — with a board-wide **`Show all` / `Open only`** button right before **First level** to toggle closed and soft-closed tasks across all bands in one click.
 - **Nesting, chains & dependency arrows:** Same-release subtasks nest under their parent with a jump-to-parent `↑` button; cross-release ancestors and children show as clickable breadcrumb chains and smooth curved arrows drawn between adjacent open bands (plus always-visible crimson arcs for backward dependencies).
 - **Drag-and-drop planning (`Shift` for open subtree):** Drag cards onto another task tile to reparent as a subtask (shown with an indented placeholder, `Subtask of Tnnn` indicator, a highlight ring on the target parent, and a curved arrow from the placeholder into the parent tile — routing cleanly through the left gutter past any existing siblings), or between tiles / into an open release band to place at the top level under the roadmap root (marked with a concentric `◉ Top level · <release>` indicator). By default, dragging moves only the dragged task (leaving subtask links intact); hold **`Shift`** (before dragging or toggled live mid-drag) to move the task together with all of its **open descendants currently in the same release** (shown with a 3-layer stacked placeholder and `+N open subtasks` pill, while leaving closed tasks and subtasks in other releases untouched). A cursor-following hint reminds you that **Right-click, Ctrl, or Esc** cancels the drag (and turns crimson with a warning — along with the placeholder, arrow, and parent ring — if the drop would create a backward dependency). External parent edges outside the current roadmap are preserved.
 - **Context-scoped menus & native Phabricator dialogs:**
@@ -106,7 +110,7 @@ The left rail of each card encodes Phabricator priority by both width and color:
 
 Menus are strictly scoped to what you right-click:
 
-- **Task tile menu:** **Assign to…** (searchable user picker, also available by clicking any card's owner label), **Set release** (inline picker, moves without page reload), **Set column** (workboard mode, also available by clicking the card's column badge), **Set parent…** (searchable roadmap/task picker or detach to top level), **Mark as Roadmap**, **Edit task** (opens Maniphest edit in its own window and reloads the board with folds intact when saved/closed), **Set Fibonacci days** (sets *that task's* days field, even if it has no release tag), **Add subtask** (opens Create Task with *that task* as Parent Task and its release pre-filled), **Close**, **Close as duplicate**, and **Open Tnnn**.
+- **Task tile menu:** **Assign to…** (searchable user picker, also available by clicking any card's owner label), **Set release** (inline picker, moves without page reload), **Set status** (also available by clicking any card's status pill), **Set priority** (also available by clicking the priority dot at the top-left of any card), **Set column** (workboard mode, also available by clicking the card's column badge), **Set parent…** (searchable roadmap/task picker or detach to top level), **Mark as Roadmap**, **Edit task** (opens Maniphest edit in its own window and reloads the board with folds intact when saved/closed), **Set Fibonacci days** / **Set Points** (sets *that task's* effort field, even if it has no release tag), **Add subtask** (opens Create Task with *that task* as Parent Task and its release pre-filled), **Close**, **Close as duplicate**, and **Open Tnnn**.
 
 ![Task tile context menu.](docs/screenshots/menu-task.png)
 
@@ -199,33 +203,42 @@ docker exec phab-roadmap-phabricator-1 php /opt/phabricator-seed/export.php
 
 ## Chrome / Chromium Extension (No Server Install Required)
 
-If you cannot install the PHP extension on your company Phabricator server, use the included **Manifest V3 Chrome/Chromium extension** in `chrome-extension/`. It embeds the exact same live interactive board directly inside any Phabricator task page using the Conduit API — with zero PHP or local server required:
+If you cannot (or don't yet want to) install the PHP extension on your Phabricator server, use the **Manifest V3 Chrome/Chromium extension**. It embeds the exact same live interactive board directly inside any Phabricator task page or Workboard using the Conduit API — with zero PHP or server-side setup required.
 
-1. **Get the extension folder:**
-   - Download `phabricator-roadmap-chrome-vX.Y.Z.zip` from [GitHub Releases](https://github.com/jakubstuglik/Phabricator-Roadmap-Ext/releases) and extract it to a permanent folder on your machine (or clone this repo and use its `chrome-extension/` folder directly).
-2. **Load it in Chrome / Edge / Brave:**
-   - Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
-   - Enable **Developer mode** (top-right toggle).
-   - Click **Load unpacked** and select the extracted folder (the one containing `manifest.json`).
-   - *(Optional)* Pin **Phabricator Roadmap** to your browser toolbar from the puzzle-piece Extensions menu.
-3. **Configure your Phabricator URL(s) & Conduit token:**
+### Option A: Install from the Chrome Web Store (Recommended)
+
+1. Open **[Phabricator Roadmap on the Chrome Web Store](https://chromewebstore.google.com/detail/phabricator-roadmap/pklbbhkfamiapjbppjeccljhhaioonbb)** and click **Add to Chrome** (also works in Brave and other Chromium browsers).
+2. *(Optional)* Pin **Phabricator Roadmap** to your browser toolbar from the puzzle-piece Extensions menu.
+3. **Automatic updates:** Chrome updates the extension automatically in the background whenever a new release ships (or click **Update** in `chrome://extensions` with Developer mode enabled).
+
+### Option B: Manual / Developer Mode Install (Unpacked)
+
+For offline environments, custom builds, or local development, you can also install it manually in Developer Mode:
+
+1. Download `phabricator-roadmap-chrome-vX.Y.Z.zip` from [GitHub Releases](https://github.com/jakubstuglik/Phabricator-Roadmap-Ext/releases) and extract it to a permanent folder on your machine (or clone this repo and use its `chrome-extension/` folder directly).
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`), enable **Developer mode** (top-right toggle), click **Load unpacked**, and select the folder containing `manifest.json`.
+3. To update an unpacked install later, unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), click **Reload (↻)** on **Phabricator Roadmap** in `chrome://extensions`, and refresh open Phabricator tabs (`F5`).
+
+### Configure & Use
+
+1. **Configure your Phabricator URL(s) & Conduit token:**
    - In Phabricator, open **Settings → Conduit API Tokens** and generate an API token (`api-...`).
    - Click the **Phabricator Roadmap** toolbar icon → **Settings** (or **Details → Extension options** in `chrome://extensions`) and add one or more Phabricator profiles:
      - **Profile Name** and **Base URL** (e.g. `https://phab.company.com`)
-     - **Conduit API Token** (stored locally in Chrome extension storage; click **Test connection** to verify `Connected as @youruser`)
+     - **Conduit API Token** (stored locally in `chrome.storage.local` only — see [PRIVACY.md](PRIVACY.md); click **Test connection** to verify `Connected as @youruser`)
      - **Release Tag Patterns** (one per line, e.g. `2.#`, `Sprint-*`, `2.100,2.120,2.140` — the extension automatically picks whichever pattern matches each task tree)
      - Optional **Roadmap Tags** (comma-separated project tag names or globs, e.g. `Roadmap, Epic, Milestone-*` — tasks carrying any matching tag automatically get the **`ROADMAP`** badge on boards and auto-render when opened, without adding `RoadmapPhabricatorRender` to task descriptions)
      - **“Mark as Roadmap” Action** — choose whether **Mark as Roadmap** and **+ New Roadmap** **Pin locally in Chrome** (default — zero edits to Phabricator descriptions), **Add first Roadmap Tag** (shared with teammates via Phabricator tags), or **Append `RoadmapPhabricatorRender`**
      - Optional **Effort Field** — leave blank to auto-detect a `fibonacci` custom field and automatically fall back to Phabricator's built-in Maniphest **`Points`** on unmodified instances (or enter `points` explicitly, or a custom field key like `roadmap.fibonacci`)
+     - Optional **Done-for-Planning / Soft-Closed Statuses** — comma-separated open status keys or names (e.g. `todeploy, qa`) treated as dev-complete (also toggleable in 1 click directly from any card's Status popover)
    - Click **Save Profile**.
-4. **Use on Maniphest tasks (`/T123`), Workboards (`/project/board/<id>/`), and Project Overviews (`/project/view/<id>/`):**
+2. **Use on Maniphest tasks (`/T123`), Workboards (`/project/board/<id>/`), and Project Overviews (`/project/view/<id>/`):**
    - **Tasks (`/T123`):** Tasks containing `RoadmapPhabricatorRender` (or carrying any configured **Roadmap Tag**) render automatically (unless the Phabricator server extension already rendered `iframe.roadmap-frame`, in which case the Chrome extension steps aside automatically). On any task **without** a trigger or roadmap tag, click the extension toolbar icon and flip **Render roadmap** ON (or visit `/T123#roadmap`) to embed the live board inline.
-   - **Workboards & Project Views (`/project/board/<id>/`, `/project/view/<id>/`):** Click the injected **`Roadmap View`** button (or flip the switch in the extension toolbar popup, or bookmark `/project/board/<id>/#roadmap`) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills, 2-click inline `Assign` & `Set column`, `Set parent…`, `Mark as Roadmap` / `Unmark Roadmap`, `Close as duplicate`, `+ New Roadmap`, local browser release capacity budgets when no server capacity custom field exists, and scoped `+ Closed` loading.
-   - Every edit (drag-and-drop, `Shift + Drag`, inline `Assign`, `Set column`, `Set Fibonacci days` / `Set Points`, `Create Task / Subtask / Roadmap`, `Enlarge`, `F11` fullscreen) writes straight to Phabricator via Conduit and refreshes live on `F5`.
-5. **Backup, share & migrate to the PHP server extension later (`options.html`):**
-   - Use **Export Settings (JSON)** / **Import Settings (JSON)** in Settings to share profiles, release patterns, Roadmap Tags, pins, and local capacities with teammates (**Conduit API tokens are never exported**).
-   - When your team later installs the PHP server extension, use **Migrate Local Chrome Settings to Phabricator Server** in Settings to copy ready-to-run `./bin/config set` commands (including `roadmap.roadmap-tags`, which renders tagged tasks inline on `/T<id>` with zero description triggers!) and batch-transfer your locally pinned roadmaps and local release capacities into Phabricator in one click.
-6. **Updating later:** Download and unzip the newer release over the same folder (or `git pull` + `python scripts/package.py --sync`), then click the **Reload (↻)** button on **Phabricator Roadmap** in `chrome://extensions` and refresh open Phabricator tabs (`F5`).
+   - **Workboards & Project Views (`/project/board/<id>/`, `/project/view/<id>/`):** Click the injected **`Roadmap View`** button (or flip the switch in the extension toolbar popup, or bookmark `/project/board/<id>/#roadmap`) to open the full Workboard Roadmap inline via Conduit — with auto-detected release patterns, column filter pills (clicking empty closed columns like `Done (0)` loads closed tasks automatically), 2-click inline `Assign`, `Set status`, `Set priority`, & `Set column`, `Set parent…`, `Mark as Roadmap` / `Unmark Roadmap`, `Close as duplicate`, `+ New Roadmap`, local browser release capacity budgets when no server capacity custom field exists, and scoped `+ Closed` loading.
+   - Every edit writes straight to Phabricator via Conduit and refreshes live.
+3. **Backup, share & migrate to the PHP server extension later (`options.html`):**
+   - Use **Export Settings (JSON)** / **Import Settings (JSON)** in Settings to share profiles, release patterns, Roadmap Tags, done statuses, pins, and local capacities with teammates (**Conduit API tokens are never exported**).
+   - When your team later installs the PHP server extension, use **Migrate Local Chrome Settings to Phabricator Server** in Settings to copy ready-to-run `./bin/config set` commands (including `roadmap.roadmap-tags` and `roadmap.done-statuses`) and batch-transfer your locally pinned roadmaps and local release capacities into Phabricator in one click.
 
 ---
 
@@ -317,7 +330,7 @@ python tests/run.py
 Build both release archives (`dist/phabricator-roadmap-ext-vX.Y.Z.zip` and `dist/phabricator-roadmap-chrome-vX.Y.Z.zip`):
 
 ```powershell
-python scripts/package.py --version 1.4.1
+python scripts/package.py --version 1.7.0
 ```
 
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md), planned features and fixes live in [TODO.md](TODO.md), architecture decisions are recorded in [docs/adr/](docs/adr/), and contributor/agent guidelines are in [AGENTS.md](AGENTS.md).
