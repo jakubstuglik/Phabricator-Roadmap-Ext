@@ -486,6 +486,129 @@ final class RoadmapGraph {
     return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 
+  public static function bulkApply(PhabricatorUser $viewer, array $payload, $pattern) {
+    $op = trim((string)idx($payload, 'op'));
+    $raw_ids = idx($payload, 'taskIds');
+    if (!is_array($raw_ids) || !$raw_ids) {
+      throw new Exception(pht('Select at least one task.'));
+    }
+    $ids = array();
+    foreach ($raw_ids as $rid) {
+      $tid = (int)$rid;
+      if ($tid > 0 && !isset($ids[$tid])) {
+        $ids[$tid] = $tid;
+      }
+    }
+    if (!$ids) {
+      throw new Exception(pht('Select at least one task.'));
+    }
+    if (count($ids) > 200) {
+      throw new Exception(pht('Bulk updates are capped at 200 tasks per action.'));
+    }
+
+    if ($op === 'move') {
+      $rel = idx($payload, 'release');
+      $target = ($rel !== null && $rel !== '') ? (string)$rel : null;
+      foreach ($ids as $tid) {
+        self::moveReleaseOnly($viewer, 0, $tid, $target, $pattern);
+      }
+    } else if ($op === 'setStatus') {
+      $st = trim((string)idx($payload, 'status'));
+      foreach ($ids as $tid) {
+        self::setStatus($viewer, $tid, $st);
+      }
+    } else if ($op === 'setPriority') {
+      $prio = trim((string)idx($payload, 'priority'));
+      foreach ($ids as $tid) {
+        self::setPriority($viewer, $tid, $prio);
+      }
+    } else if ($op === 'assign') {
+      $owner = idx($payload, 'ownerPHID');
+      foreach ($ids as $tid) {
+        self::assign($viewer, $tid, $owner);
+      }
+    } else if ($op === 'setColumn') {
+      $col = trim((string)idx($payload, 'columnPHID'));
+      foreach ($ids as $tid) {
+        self::setColumn($viewer, $tid, $col);
+      }
+    } else if ($op === 'close') {
+      foreach ($ids as $tid) {
+        self::setStatus($viewer, $tid, 'resolved');
+      }
+    } else {
+      throw new Exception(pht('Unknown bulk operation "%s".', $op));
+    }
+  }
+
+  public static function bulk(
+    PhabricatorUser $viewer,
+    $root_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null) {
+
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    self::bulkApply($viewer, $payload, $pattern);
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
+  }
+
+  public static function bulkUndoApply(PhabricatorUser $viewer, array $payload, $pattern) {
+    $op = trim((string)idx($payload, 'op'));
+    $items = idx($payload, 'items');
+    if (!is_array($items) || !$items) {
+      throw new Exception(pht('Nothing to undo.'));
+    }
+    if (count($items) > 200) {
+      throw new Exception(pht('Bulk undo is capped at 200 tasks per action.'));
+    }
+    foreach ($items as $item) {
+      if (!is_array($item)) {
+        continue;
+      }
+      $tid = (int)idx($item, 'taskId');
+      if ($tid <= 0) {
+        continue;
+      }
+      if ($op === 'move') {
+        $rel = idx($item, 'release');
+        $target = ($rel !== null && $rel !== '') ? (string)$rel : null;
+        self::moveReleaseOnly($viewer, 0, $tid, $target, $pattern);
+      } else if ($op === 'setStatus' || $op === 'close') {
+        $st = trim((string)idx($item, 'status'));
+        if ($st !== '') {
+          self::setStatus($viewer, $tid, $st);
+        }
+      } else if ($op === 'setPriority') {
+        $prio = trim((string)idx($item, 'priority'));
+        if ($prio !== '') {
+          self::setPriority($viewer, $tid, $prio);
+        }
+      } else if ($op === 'assign') {
+        self::assign($viewer, $tid, idx($item, 'ownerPHID'));
+      } else if ($op === 'setColumn') {
+        $col = trim((string)idx($item, 'columnPHID'));
+        if ($col !== '') {
+          self::setColumn($viewer, $tid, $col);
+        }
+      } else {
+        throw new Exception(pht('Unknown bulk undo operation "%s".', $op));
+      }
+    }
+  }
+
+  public static function bulkUndo(
+    PhabricatorUser $viewer,
+    $root_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null) {
+
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    self::bulkUndoApply($viewer, $payload, $pattern);
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
+  }
+
   public static function carryover(
     PhabricatorUser $viewer,
     $root_id,

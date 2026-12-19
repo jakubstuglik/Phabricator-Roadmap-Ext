@@ -94,6 +94,20 @@ final class RoadmapAPIController extends PhabricatorController {
             idx($payload, 'toRelease'),
             $pattern,
             $days);
+        } else if ($action === 'bulk') {
+          $graph = RoadmapGraph::bulk(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days);
+        } else if ($action === 'bulkUndo') {
+          $graph = RoadmapGraph::bulkUndo(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days);
         } else if ($action === 'assign') {
           RoadmapGraph::assign(
             $viewer,

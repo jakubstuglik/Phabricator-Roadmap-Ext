@@ -1350,6 +1350,129 @@ def run_standalone_tests(browser):
         t4_rail_low == "3px",
         f"Choosing Low via context menu 'Set priority' updates T4 rail immediately (got {t4_rail_low!r})",
     )
+
+    # 7. Opt-in Select Mode, column "Select all", floating bulk action bar, bulk priority & release move, Esc exit, and ultrawide .rm-top max-width
+    top_max_w = page.evaluate("() => getComputedStyle(document.querySelector('.rm-top')).maxWidth")
+    t_assert(
+        top_max_w == "1520px",
+        f"Top header caps horizontal spread at 1520px for ultrawide ergonomics (got {top_max_w!r})",
+    )
+    t_assert(
+        page.locator(".rm-sel-check").count() == 0,
+        "Checkboxes are hidden by default outside Select Mode",
+    )
+    page.locator("#rm-select-mode").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator(".rm-sel-check").count() >= 3
+        and page.locator('.rm-card[data-id="4"]').get_attribute("draggable") == "false",
+        "Entering Select Mode shows card checkboxes and temporarily disables drag-and-drop",
+    )
+    # Click card T3 and card T4 to select both
+    page.locator('.rm-card[data-id="3"] .rm-title').click()
+    page.locator('.rm-card[data-id="4"] .rm-title').click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator("#rm-bulk-bar").is_visible()
+        and "2 selected" in (page.locator("#rm-bulk-bar .rm-bulk-count").text_content() or ""),
+        "Floating bulk action bar appears with '2 selected'",
+    )
+    # Clicking Release ▾ opens popover, and clicking Release ▾ again toggles it closed like a combobox!
+    rel_bulk_btn = page.locator("#rm-bulk-bar button", has_text="Release")
+    rel_bulk_btn.click()
+    page.wait_for_timeout(60)
+    t_assert(
+        page.locator(".rm-quick-pop").count() == 1,
+        "Clicking Release on floating bulk bar opens release picker popover",
+    )
+    rel_bulk_btn.click()
+    page.wait_for_timeout(60)
+    t_assert(
+        page.locator(".rm-quick-pop").count() == 0,
+        "Clicking Release a second time toggles the release picker popover closed",
+    )
+    # Apply bulk Priority -> High across T3 and T4
+    page.locator("#rm-bulk-bar button", has_text="Priority").click()
+    page.wait_for_timeout(80)
+    page.locator(".rm-quick-pop .rm-quick-item", has_text="High").click()
+    page.wait_for_timeout(150)
+    both_high = page.evaluate(
+        """() => {
+        const w3 = document.querySelector('.rm-card[data-id="3"]').style.borderLeftWidth;
+        const w4 = document.querySelector('.rm-card[data-id="4"]').style.borderLeftWidth;
+        return w3 === '5px' && w4 === '5px';
+    }"""
+    )
+    t_assert(
+        both_high,
+        "Bulk Priority -> High updates both selected cards T3 and T4 immediately",
+    )
+    # Undo button stays visible in floating bar after bulk op (with 0 selected)
+    t_assert(
+        page.locator("#rm-bulk-undo").is_visible(),
+        "Undo button remains visible in floating bulk bar after first bulk operation",
+    )
+    # Select T3 & T4 again and click Close -> opens confirmation modal (Esc cancels modal without leaving Select Mode)
+    page.locator('.rm-card[data-id="3"] .rm-title').click()
+    page.locator('.rm-card[data-id="4"] .rm-title').click()
+    page.wait_for_timeout(80)
+    page.locator("#rm-bulk-bar button", has_text="Close").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator(".rm-modal").is_visible()
+        and "Close 2 tasks?" in (page.locator(".rm-modal").text_content() or ""),
+        "Bulk Close opens in-board confirmation modal listing count and monograms",
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator(".rm-modal").count() == 0
+        and page.locator(".rm-sel-check").count() >= 3
+        and "2 selected" in (page.locator("#rm-bulk-bar .rm-bulk-count").text_content() or ""),
+        "Pressing Esc closes confirmation modal without exiting Select Mode or losing selection",
+    )
+    # Confirm Bulk Close -> closes T3 & T4 and stacks a 2nd undo step ('Undo (2)')
+    page.locator("#rm-bulk-bar button", has_text="Close").click()
+    page.wait_for_timeout(80)
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-card[data-id="3"].rm-closed').count() == 1
+        and page.locator('.rm-card[data-id="4"].rm-closed').count() == 1
+        and "(2)" in (page.locator("#rm-bulk-undo").text_content() or ""),
+        "Confirming bulk Close marks T3 & T4 closed and shows 2-step Undo (2) button",
+    )
+    # Undo step 1 (button click): restores T3 & T4 back to Todeploy (not closed!)
+    page.locator("#rm-bulk-undo").click()
+    page.wait_for_timeout(150)
+    t_assert(
+        page.locator('.rm-card[data-id="3"].rm-soft-closed').count() == 1
+        and page.locator('.rm-card[data-id="4"].rm-soft-closed').count() == 1
+        and "(2)" not in (page.locator("#rm-bulk-undo").text_content() or ""),
+        "Clicking Undo reverses bulk Close back to prior soft-closed status and pops stack to 1 step",
+    )
+    # Undo step 2 (Ctrl+Z): restores T3 back to Normal (4px) and T4 back to Low (3px)!
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(150)
+    restored_prios = page.evaluate(
+        """() => {
+        const w3 = document.querySelector('.rm-card[data-id="3"]').style.borderLeftWidth;
+        const w4 = document.querySelector('.rm-card[data-id="4"]').style.borderLeftWidth;
+        return w3 === '4px' && w4 === '3px';
+    }"""
+    )
+    t_assert(
+        restored_prios and page.locator("#rm-bulk-bar").is_hidden(),
+        "Pressing Ctrl+Z reverses the earlier bulk Priority change per task (T3->4px, T4->3px) and hides empty bulk bar",
+    )
+    # Escape exits Select Mode cleanly
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator(".rm-sel-check").count() == 0
+        and page.locator('.rm-card[data-id="4"]').get_attribute("draggable") == "true",
+        "Pressing Esc exits Select Mode, hides checkboxes, and restores drag-and-drop",
+    )
     ctx.close()
 
 

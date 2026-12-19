@@ -1022,6 +1022,46 @@ async function run() {
     });
     assert.deepStrictEqual(edits[2].transactions, [{ type: "priority", value: "unbreak" }]);
 
+    // bulk fast-path setPriority via taskPhids + bulk move preserving non-release tags
+    var beforeBulk = edits.length;
+    await cg.applyMutation(mockCall, 1, {
+      action: "bulk",
+      op: "setPriority",
+      taskIds: [2, 3],
+      taskPhids: ["PHID-TASK-2", "PHID-TASK-3"],
+      priority: "high"
+    }, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+    assert.strictEqual(edits.length, beforeBulk + 2);
+    assert.deepStrictEqual(edits[beforeBulk].transactions, [{ type: "priority", value: "high" }]);
+    assert.deepStrictEqual(edits[beforeBulk + 1].transactions, [{ type: "priority", value: "high" }]);
+
+    var beforeMoveBulk = edits.length;
+    await cg.applyMutation(mockCall, 1, {
+      action: "bulk",
+      op: "move",
+      taskIds: [2, 3],
+      release: "2.112"
+    }, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+    assert.strictEqual(edits.length, beforeMoveBulk + 2);
+    assert.deepStrictEqual(edits[beforeMoveBulk].transactions, [
+      { type: "projects.remove", value: ["PHID-PROJ-2111"] },
+      { type: "projects.add", value: ["PHID-PROJ-2112"] }
+    ]);
+
+    // bulkUndo restores per-task individual priorities via fast-path
+    var beforeUndoBulk = edits.length;
+    await cg.applyMutation(mockCall, 1, {
+      action: "bulkUndo",
+      op: "setPriority",
+      items: [
+        { taskId: 2, taskPhid: "PHID-TASK-2", priority: "normal" },
+        { taskId: 3, taskPhid: "PHID-TASK-3", priority: "unbreak" }
+      ]
+    }, { baseUrl: "https://phab.example", patterns: ["2.#"] });
+    assert.strictEqual(edits.length, beforeUndoBulk + 2);
+    assert.deepStrictEqual(edits[beforeUndoBulk].transactions, [{ type: "priority", value: "normal" }]);
+    assert.deepStrictEqual(edits[beforeUndoBulk + 1].transactions, [{ type: "priority", value: "unbreak" }]);
+
     // Migration commands include roadmap.done-statuses
     var cmds = cg.buildServerConfigCommands({ patterns: ["2.#"], doneStatuses: ["todeploy", "qa"] });
     assert.ok(cmds.some(function (c) { return c.indexOf("roadmap.done-statuses 'todeploy, qa'") !== -1; }));

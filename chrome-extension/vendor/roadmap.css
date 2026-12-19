@@ -39,7 +39,9 @@ button, input { font: inherit; color: inherit; }
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 28px;
+  max-width: 1520px;
+  width: 100%;
   padding: 16px 20px 8px;
 }
 
@@ -73,7 +75,7 @@ button, input { font: inherit; color: inherit; }
   line-height: 1.4;
 }
 
-.rm-tools { display: flex; gap: 8px; }
+.rm-tools { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 
 .rm-tools button,
 .rm-menu button,
@@ -758,6 +760,137 @@ button, input { font: inherit; color: inherit; }
 #rm-closed-btn.is-loading {
   opacity: .75;
   cursor: progress;
+}
+
+/* Opt-in Select Mode & Floating Bulk Action Bar */
+.rm-app.is-select-mode .rm-card:not(.rm-locked) {
+  cursor: pointer;
+}
+.rm-card.is-selected {
+  background: #eff6ff;
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px #60a5fa, 0 2px 6px rgba(37, 99, 235, .14);
+}
+.rm-sel-check {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0 2px 0 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+.rm-col-sel-btn {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 1px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rm-col-sel-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+.rm-bulk-bar {
+  position: fixed;
+  left: min(50vw, 760px);
+  transform: translateX(-50%);
+  bottom: 18px;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #1e293b;
+  color: #f8fafc;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .32), 0 0 0 1px rgba(255, 255, 255, .08);
+}
+.rm-bulk-bar[hidden] { display: none; }
+.rm-bulk-count {
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+.rm-bulk-bar button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, .1);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 7px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rm-bulk-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .18);
+  border-color: rgba(255, 255, 255, .28);
+}
+.rm-bulk-bar button:disabled {
+  opacity: .5;
+  cursor: progress;
+}
+.rm-bulk-bar .rm-bulk-danger {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, .38);
+}
+.rm-bulk-bar .rm-bulk-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, .28);
+}
+.rm-bulk-bar .rm-bulk-undo {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, .4);
+  background: rgba(251, 191, 36, .12);
+}
+.rm-bulk-bar .rm-bulk-undo:hover:not(:disabled) {
+  background: rgba(251, 191, 36, .24);
+  border-color: rgba(251, 191, 36, .6);
+}
+.rm-confirm-body p {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rm-confirm-list {
+  font-size: 12px;
+  color: var(--muted);
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+.rm-confirm-tip {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.rm-bulk-bar .rm-bulk-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #cbd5e1;
+}
+.rm-bulk-bar .rm-bulk-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
+.rm-bulk-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, .16);
+  margin: 0 2px;
 }
 
 .rm-modal-backdrop {

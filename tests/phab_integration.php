@@ -544,6 +544,56 @@ try {
         && $by_id[$st_child_open->getID()]['releases'] === array('2.120')
         && (int)$by_id[$st_child_open->getID()]['priorityValue'] === 100,
       'setStatus, setPriority, and carryover skip tasks matching roadmap.done-statuses');
+
+    // Bulk move + bulk setPriority across both child tasks in one call
+    $after_bulk_prio = RoadmapGraph::bulk($actor, $st_root->getID(), array(
+      'op' => 'setPriority',
+      'taskIds' => array($st_child_done->getID(), $st_child_open->getID()),
+      'priority' => 'low',
+    ));
+    $after_bulk_move = RoadmapGraph::bulk($actor, $st_root->getID(), array(
+      'op' => 'move',
+      'taskIds' => array($st_child_done->getID(), $st_child_open->getID()),
+      'release' => '2.130',
+    ));
+    $b_by_id = array();
+    foreach ($after_bulk_move['tasks'] as $btr) {
+      $b_by_id[$btr['id']] = $btr;
+    }
+    t_assert(
+      !empty($after_bulk_prio['tasks'])
+        && (int)$b_by_id[$st_child_done->getID()]['priorityValue'] === 25
+        && (int)$b_by_id[$st_child_open->getID()]['priorityValue'] === 25
+        && $b_by_id[$st_child_done->getID()]['releases'] === array('2.130')
+        && $b_by_id[$st_child_open->getID()]['releases'] === array('2.130'),
+      'RoadmapGraph::bulk applies setPriority and move across multiple tasks cleanly');
+
+    // Bulk undo restores per-task original releases and priorities
+    $after_undo_move = RoadmapGraph::bulkUndo($actor, $st_root->getID(), array(
+      'op' => 'move',
+      'items' => array(
+        array('taskId' => $st_child_done->getID(), 'release' => '2.110'),
+        array('taskId' => $st_child_open->getID(), 'release' => '2.120'),
+      ),
+    ));
+    $after_undo_prio = RoadmapGraph::bulkUndo($actor, $st_root->getID(), array(
+      'op' => 'setPriority',
+      'items' => array(
+        array('taskId' => $st_child_done->getID(), 'priority' => 'normal'),
+        array('taskId' => $st_child_open->getID(), 'priority' => 'unbreak'),
+      ),
+    ));
+    $u_by_id = array();
+    foreach ($after_undo_prio['tasks'] as $utr) {
+      $u_by_id[$utr['id']] = $utr;
+    }
+    t_assert(
+      !empty($after_undo_move['tasks'])
+        && $u_by_id[$st_child_done->getID()]['releases'] === array('2.110')
+        && $u_by_id[$st_child_open->getID()]['releases'] === array('2.120')
+        && (int)$u_by_id[$st_child_done->getID()]['priorityValue'] === 50
+        && (int)$u_by_id[$st_child_open->getID()]['priorityValue'] === 100,
+      'RoadmapGraph::bulkUndo restores each task to its individual prior release and priority');
   } finally {
     unset($env2);
   }

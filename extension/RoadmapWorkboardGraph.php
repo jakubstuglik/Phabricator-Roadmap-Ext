@@ -600,6 +600,44 @@ final class RoadmapWorkboardGraph {
     return self::load($viewer, $project_id, $eff_pattern, $days_override, $load_options);
   }
 
+  public static function bulk(
+    PhabricatorUser $viewer,
+    $project_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null,
+    array $load_options = array()) {
+
+    $eff_pattern = $pattern_override;
+    if (idx($payload, 'op') === 'move' && ($eff_pattern === null || $eff_pattern === '')) {
+      $cur = self::load($viewer, $project_id, $pattern_override, $days_override, $load_options);
+      if ($cur && !empty($cur['pattern'])) {
+        $eff_pattern = $cur['pattern'];
+      }
+    }
+    RoadmapGraph::bulkApply($viewer, $payload, $eff_pattern);
+    return self::load($viewer, $project_id, $eff_pattern, $days_override, $load_options);
+  }
+
+  public static function bulkUndo(
+    PhabricatorUser $viewer,
+    $project_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null,
+    array $load_options = array()) {
+
+    $eff_pattern = $pattern_override;
+    if (idx($payload, 'op') === 'move' && ($eff_pattern === null || $eff_pattern === '')) {
+      $cur = self::load($viewer, $project_id, $pattern_override, $days_override, $load_options);
+      if ($cur && !empty($cur['pattern'])) {
+        $eff_pattern = $cur['pattern'];
+      }
+    }
+    RoadmapGraph::bulkUndoApply($viewer, $payload, $eff_pattern);
+    return self::load($viewer, $project_id, $eff_pattern, $days_override, $load_options);
+  }
+
   public static function carryover(
     PhabricatorUser $viewer,
     $project_id,

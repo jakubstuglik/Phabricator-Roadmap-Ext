@@ -1328,11 +1328,192 @@
     return true;
   }
 
+  function buildUniformBulkTxns(payload) {
+    var op = payload && payload.op;
+    if (op === "setPriority") {
+      if (!payload.priority) { throw new Error("Priority is required."); }
+      return [{ type: "priority", value: String(payload.priority) }];
+    }
+    if (op === "setStatus") {
+      if (!payload.status) { throw new Error("Status is required."); }
+      return [{ type: "status", value: String(payload.status) }];
+    }
+    if (op === "assign") {
+      return [{ type: "owner", value: payload.ownerPHID || null }];
+    }
+    if (op === "setColumn") {
+      if (!payload.columnPHID) { throw new Error("Column PHID is required."); }
+      return [{ type: "column", value: [String(payload.columnPHID)] }];
+    }
+    if (op === "close") {
+      return [{ type: "status", value: "resolved" }];
+    }
+    return null;
+  }
+
+  async function runChunkedEdits(call, editSpecs) {
+    var chunkSize = 5;
+    for (var i = 0; i < editSpecs.length; i += chunkSize) {
+      var slice = editSpecs.slice(i, i + chunkSize);
+      await Promise.all(slice.map(function (spec) {
+        return call("maniphest.edit", spec);
+      }));
+    }
+  }
+
+  async function tryFastBulkEdit(call, payload) {
+    if (!payload || payload.action !== "bulk" || !Array.isArray(payload.taskPhids) || !payload.taskPhids.length) {
+      return false;
+    }
+    var txns = buildUniformBulkTxns(payload);
+    if (!txns) {
+      return false;
+    }
+    var seen = {};
+    var specs = [];
+    for (var i = 0; i < payload.taskPhids.length && specs.length < 200; i++) {
+      var phid = String(payload.taskPhids[i] || "").trim();
+      if (!phid || seen[phid]) { continue; }
+      seen[phid] = true;
+      specs.push({ objectIdentifier: phid, transactions: txns });
+    }
+    if (!specs.length) {
+      throw new Error("Select at least one task.");
+    }
+    await runChunkedEdits(call, specs);
+    return true;
+  }
+
+  async function applyGraphBulk(call, graph, taskById, payload) {
+    var op = payload && payload.op;
+    var rawIds = Array.isArray(payload && payload.taskIds) ? payload.taskIds : [];
+    var seen = {};
+    var ids = [];
+    for (var i = 0; i < rawIds.length && ids.length < 200; i++) {
+      var tid = Number(rawIds[i]);
+      if (tid > 0 && !seen[tid]) {
+        seen[tid] = true;
+        ids.push(tid);
+      }
+    }
+    if (!ids.length) {
+      throw new Error("Select at least one task.");
+    }
+    var specs = [];
+    if (op === "move") {
+      var targetRel = String(payload.release || "").trim();
+      if (targetRel) {
+        var foundRel = false;
+        for (var r = 0; r < graph.releases.length; r++) {
+          if (graph.releases[r].name === targetRel) { foundRel = true; break; }
+        }
+        if (!foundRel) {
+          throw new Error("Unknown release: " + targetRel);
+        }
+      }
+      for (var m = 0; m < ids.length; m++) {
+        var mt = taskById[ids[m]];
+        if (!mt || mt.locked) { continue; }
+        var moveTxns = buildReleaseTransactions(mt, targetRel, graph.releases);
+        if (moveTxns.length) {
+          specs.push({ objectIdentifier: mt.phid, transactions: moveTxns });
+        }
+      }
+    } else {
+      var txns = buildUniformBulkTxns(payload);
+      if (!txns) {
+        throw new Error("Unknown bulk operation: " + op);
+      }
+      for (var k = 0; k < ids.length; k++) {
+        var tk = taskById[ids[k]];
+        if (!tk || tk.locked) { continue; }
+        specs.push({ objectIdentifier: tk.phid, transactions: txns });
+      }
+    }
+    if (specs.length) {
+      await runChunkedEdits(call, specs);
+    }
+  }
+
+  function buildUndoItemTxns(op, item) {
+    if (op === "setStatus" || op === "close") {
+      if (!item.status) { return null; }
+      return [{ type: "status", value: String(item.status) }];
+    }
+    if (op === "setPriority") {
+      if (!item.priority) { return null; }
+      return [{ type: "priority", value: String(item.priority) }];
+    }
+    if (op === "assign") {
+      return [{ type: "owner", value: item.ownerPHID || null }];
+    }
+    if (op === "setColumn") {
+      if (!item.columnPHID) { return null; }
+      return [{ type: "column", value: [String(item.columnPHID)] }];
+    }
+    return null;
+  }
+
+  async function tryFastBulkUndo(call, payload) {
+    if (!payload || payload.action !== "bulkUndo" || !Array.isArray(payload.items) || !payload.items.length) {
+      return false;
+    }
+    var op = payload.op;
+    if (op === "move") {
+      return false;
+    }
+    var specs = [];
+    for (var i = 0; i < payload.items.length && specs.length < 200; i++) {
+      var it = payload.items[i];
+      if (!it || !it.taskPhid) {
+        return false;
+      }
+      var txns = buildUndoItemTxns(op, it);
+      if (txns) {
+        specs.push({ objectIdentifier: String(it.taskPhid), transactions: txns });
+      }
+    }
+    if (!specs.length) {
+      return true;
+    }
+    await runChunkedEdits(call, specs);
+    return true;
+  }
+
+  async function applyGraphBulkUndo(call, graph, taskById, payload) {
+    var op = payload && payload.op;
+    var items = Array.isArray(payload && payload.items) ? payload.items : [];
+    if (!items.length) {
+      throw new Error("Nothing to undo.");
+    }
+    var specs = [];
+    for (var i = 0; i < items.length && specs.length < 200; i++) {
+      var it = items[i];
+      if (!it) { continue; }
+      var tk = taskById[Number(it.taskId)];
+      if (!tk || tk.locked) { continue; }
+      var txns = null;
+      if (op === "move") {
+        txns = buildReleaseTransactions(tk, String(it.release || "").trim(), graph.releases);
+      } else {
+        txns = buildUndoItemTxns(op, it);
+      }
+      if (txns && txns.length) {
+        specs.push({ objectIdentifier: tk.phid, transactions: txns });
+      }
+    }
+    if (specs.length) {
+      await runChunkedEdits(call, specs);
+    }
+  }
+
   async function applyMutation(call, rootId, payload, options) {
     options = Object.assign({}, options || {});
     options.pinnedTaskIds = Object.assign({}, options.pinnedTaskIds || {});
     options.localCapacities = Object.assign({}, options.localCapacities || {});
-    if (await tryFastSingleTaskEdit(call, payload)) {
+    if (await tryFastSingleTaskEdit(call, payload)
+        || await tryFastBulkEdit(call, payload)
+        || await tryFastBulkUndo(call, payload)) {
       var fastUpdated = await loadRoadmapGraph(call, rootId, options);
       return { graph: fastUpdated, createdId: null };
     }
@@ -1501,6 +1682,10 @@
           transactions: moveTxns
         });
       }
+    } else if (action === "bulk") {
+      await applyGraphBulk(call, graph, taskById, payload);
+    } else if (action === "bulkUndo") {
+      await applyGraphBulkUndo(call, graph, taskById, payload);
     } else if (action === "carryover") {
       var fromRel = String(payload.fromRelease || "").trim();
       var toRel = String(payload.toRelease || "").trim();
@@ -2297,7 +2482,9 @@
       return { graph: pinnedGraph, createdId: null };
     }
 
-    if (await tryFastSingleTaskEdit(call, payload)) {
+    if (await tryFastSingleTaskEdit(call, payload)
+        || await tryFastBulkEdit(call, payload)
+        || await tryFastBulkUndo(call, payload)) {
       var fastWbUpdated = await loadWorkboardGraph(call, projectId, options);
       return { graph: fastWbUpdated, createdId: null };
     }
@@ -2441,6 +2628,10 @@
       if (mTxns.length) {
         await call("maniphest.edit", { objectIdentifier: mt.phid, transactions: mTxns });
       }
+    } else if (action === "bulk") {
+      await applyGraphBulk(call, graph, taskById, payload);
+    } else if (action === "bulkUndo") {
+      await applyGraphBulkUndo(call, graph, taskById, payload);
     } else if (action === "carryover") {
       var fromRel = String(payload.fromRelease || "").trim();
       var toRel = String(payload.toRelease || "").trim();

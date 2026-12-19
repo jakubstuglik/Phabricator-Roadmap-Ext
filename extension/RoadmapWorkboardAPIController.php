@@ -78,6 +78,22 @@ final class RoadmapWorkboardAPIController extends PhabricatorController {
             (int)idx($payload, 'taskId'),
             idx($payload, 'priority'));
           $graph = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
+        } else if ($action === 'bulk') {
+          $graph = RoadmapWorkboardGraph::bulk(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days,
+            $load_options);
+        } else if ($action === 'bulkUndo') {
+          $graph = RoadmapWorkboardGraph::bulkUndo(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days,
+            $load_options);
         } else if ($action === 'setColumn') {
           RoadmapGraph::setColumn(
             $viewer,

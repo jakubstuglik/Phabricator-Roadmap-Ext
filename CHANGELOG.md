@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-19
+
+### Added
+- **Opt-In Select Mode & Floating Bulk Action Bar (PHP Server Extension + Chrome Extension + Standalone `--edit`):**
+  - Enter via **`Select`** in the top toolbar (shortcut **`S`**) or any release band's right-click menu → **Select tasks in `<release>`**; press **`Esc`** or **Done** to exit.
+  - While active, drag-and-drop pauses so clicking cards toggles selection (with **`Shift + Click`** range selection within a column and per-column **`Select all (N)`** scoped strictly to currently visible/filtered cards).
+  - Floating bottom action bar (`N selected`) applies bulk **Release**, **Status**, **Priority**, **Assign**, **Workboard Column**, or **Close** (with an in-board confirmation modal listing selected tasks) across selected tasks in a single batch (`action: "bulk"`) with sticky progress indicator and a single board reload.
+  - Multi-step **Bulk Undo** (`↶ Undo` button in the floating bar and **`Ctrl + Z`** / **`Cmd + Z`**) stays available while Select Mode remains open to reverse one or more bulk operations back to each task's individual previous state (`action: "bulkUndo"`), clearing automatically when exiting Select Mode.
+
+### Fixed
+- **Ultrawide / Fullscreen Top Toolbar Ergonomics:**
+  - Capped `.rm-top` horizontal spread at `max-width: 1520px` (and centered the floating bulk bar with `min(50vw, 760px)`) so the top-right action buttons stay comfortably reachable above active release bands on ultrawide displays without crowding the top-left title.
+
 ## [1.7.0] - 2026-12-11
 
 ### Added
