@@ -703,6 +703,18 @@ importScripts("conduit_graph.js");
       return { ok: true, users: users };
     }
 
+    if (type === "searchProjects") {
+      var s6 = await loadStore();
+      var p6 = findProfileForUrl(s6.profiles, msg.origin);
+      if (!p6 || !p6.token) {
+        return { ok: true, projects: [] };
+      }
+      var base6 = normalizeBaseUrl(p6.baseUrl);
+      var call6 = RoadmapConduitGraph.makeConduitClient(base6, p6.token);
+      var projects = await RoadmapConduitGraph.searchProjects(call6, msg.query || "", msg.pattern || null);
+      return { ok: true, projects: projects };
+    }
+
     return { ok: false, error: "Unknown message type: " + type };
   }
 

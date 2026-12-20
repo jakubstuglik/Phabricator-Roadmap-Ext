@@ -332,6 +332,7 @@ final class RoadmapWorkboardGraph {
     $records = array();
     $open_rels = array();
     $all_tags_set = array();
+    $tag_phids = array();
 
     foreach ($tasks as $phid => $task) {
       $rels = array();
@@ -357,6 +358,7 @@ final class RoadmapWorkboardGraph {
             $tags[] = $pname;
           }
           $all_tags_set[$pname] = true;
+          $tag_phids[$pname] = $pphid;
         }
         if ($roadmap_tags && roadmap_is_roadmap_tag($pname, $roadmap_tags)) {
           $has_roadmap_tag = true;
@@ -474,6 +476,7 @@ final class RoadmapWorkboardGraph {
       'currentRelease' => $current_release,
       'columns' => $columns,
       'tags' => $all_tags,
+      'tagPhids' => $tag_phids ? $tag_phids : new stdClass(),
       'users' => RoadmapGraph::listActiveUsers($viewer),
       'statuses' => RoadmapGraph::listStatuses(),
       'priorities' => RoadmapGraph::listPriorities(),
@@ -609,7 +612,8 @@ final class RoadmapWorkboardGraph {
     array $load_options = array()) {
 
     $eff_pattern = $pattern_override;
-    if (idx($payload, 'op') === 'move' && ($eff_pattern === null || $eff_pattern === '')) {
+    $op = idx($payload, 'op');
+    if (($op === 'move' || $op === 'editTags') && ($eff_pattern === null || $eff_pattern === '')) {
       $cur = self::load($viewer, $project_id, $pattern_override, $days_override, $load_options);
       if ($cur && !empty($cur['pattern'])) {
         $eff_pattern = $cur['pattern'];
@@ -628,13 +632,38 @@ final class RoadmapWorkboardGraph {
     array $load_options = array()) {
 
     $eff_pattern = $pattern_override;
-    if (idx($payload, 'op') === 'move' && ($eff_pattern === null || $eff_pattern === '')) {
+    $op = idx($payload, 'op');
+    if (($op === 'move' || $op === 'editTags') && ($eff_pattern === null || $eff_pattern === '')) {
       $cur = self::load($viewer, $project_id, $pattern_override, $days_override, $load_options);
       if ($cur && !empty($cur['pattern'])) {
         $eff_pattern = $cur['pattern'];
       }
     }
     RoadmapGraph::bulkUndoApply($viewer, $payload, $eff_pattern);
+    return self::load($viewer, $project_id, $eff_pattern, $days_override, $load_options);
+  }
+
+  public static function commitBatch(
+    PhabricatorUser $viewer,
+    $project_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null,
+    array $load_options = array()) {
+
+    $cur = self::load($viewer, $project_id, $pattern_override, $days_override, $load_options);
+    $eff_pattern = ($cur && !empty($cur['pattern'])) ? $cur['pattern'] : $pattern_override;
+    $days_field = RoadmapGraph::daysFieldFor($viewer, 0, $days_override);
+    $in_graph_phids = array();
+    if ($cur && !empty($cur['tasks'])) {
+      foreach ($cur['tasks'] as $rec) {
+        if (!empty($rec['phid'])) {
+          $in_graph_phids[$rec['phid']] = true;
+        }
+      }
+    }
+    $items = is_array(idx($payload, 'items')) ? $payload['items'] : array();
+    RoadmapGraph::commitBatchApply($viewer, $items, $eff_pattern, $days_field, $in_graph_phids);
     return self::load($viewer, $project_id, $eff_pattern, $days_override, $load_options);
   }
 

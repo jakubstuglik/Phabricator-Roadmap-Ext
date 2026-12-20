@@ -108,6 +108,29 @@ final class RoadmapAPIController extends PhabricatorController {
             $payload,
             $pattern,
             $days);
+        } else if ($action === 'commitBatch') {
+          $graph = RoadmapGraph::commitBatch(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days);
+        } else if ($action === 'searchProjects') {
+          $eff_pattern = RoadmapGraph::releasePatternFor($viewer, $id, $pattern);
+          $projects = RoadmapGraph::searchProjects(
+            $viewer,
+            (string)idx($payload, 'query', ''),
+            $eff_pattern);
+          return $this->json(array('ok' => true, 'projects' => $projects));
+        } else if ($action === 'setTags') {
+          $eff_pattern = RoadmapGraph::releasePatternFor($viewer, $id, $pattern);
+          RoadmapGraph::setTags(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            is_array(idx($payload, 'addPhids')) ? $payload['addPhids'] : array(),
+            is_array(idx($payload, 'removePhids')) ? $payload['removePhids'] : array(),
+            $eff_pattern);
+          $graph = RoadmapGraph::load($viewer, $id, $pattern, $days);
         } else if ($action === 'assign') {
           RoadmapGraph::assign(
             $viewer,

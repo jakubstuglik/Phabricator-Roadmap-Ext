@@ -87,7 +87,16 @@ function destroy_tasks(array $tasks) {
     } catch (Exception $ex) {
       // Kill any open transaction across all DAO connections so PHP shutdown
       // does not throw AphrontDatabaseTransactionState fatal error.
-      foreach (array($t, new ManiphestTransaction(), new PhabricatorProject(), new PhabricatorProjectColumnPosition()) as $dao) {
+      $daos = array(
+        $t,
+        new ManiphestTransaction(),
+        new PhabricatorProject(),
+        new PhabricatorProjectColumnPosition(),
+        new PhabricatorFeedStoryData(),
+        new PhabricatorWorkerActiveTask(),
+        new PhabricatorSearchDocument(),
+      );
+      foreach ($daos as $dao) {
         try {
           $conn = $dao->establishConnection('w');
           while ($conn->isInsideTransaction()) {
@@ -594,6 +603,53 @@ try {
         && (int)$u_by_id[$st_child_done->getID()]['priorityValue'] === 50
         && (int)$u_by_id[$st_child_open->getID()]['priorityValue'] === 100,
       'RoadmapGraph::bulkUndo restores each task to its individual prior release and priority');
+
+    // --- 11. searchProjects (excludes release pattern), setTags, and coalesced commitBatch ---
+    $searched = RoadmapGraph::searchProjects($actor, '', '2.#');
+    $has_rel_in_search = false;
+    $sample_tag = null;
+    foreach ($searched as $sp) {
+      if (preg_match('/^2\.\d+$/', $sp['name'])) {
+        $has_rel_in_search = true;
+      } else if ($sample_tag === null) {
+        $sample_tag = $sp;
+      }
+    }
+    t_assert(
+      !$has_rel_in_search && $sample_tag !== null,
+      'RoadmapGraph::searchProjects returns non-release projects and excludes release-pattern projects');
+
+    RoadmapGraph::setTags($actor, $st_child_open->getID(), array($sample_tag['phid']), array(), '2.#');
+    $after_tag_add = RoadmapGraph::load($actor, $st_root->getID());
+    $t_by_id = array();
+    foreach ($after_tag_add['tasks'] as $ttr) {
+      $t_by_id[$ttr['id']] = $ttr;
+    }
+    t_assert(
+      in_array($sample_tag['name'], $t_by_id[$st_child_open->getID()]['tags'], true)
+        && isset($after_tag_add['tagPhids'][$sample_tag['name']]),
+      'RoadmapGraph::setTags adds non-release tag and load() exposes tagPhids map');
+
+    // Coalesced commitBatch: move release + change priority + remove tag in ONE call
+    $after_commit = RoadmapGraph::commitBatch($actor, $st_root->getID(), array(
+      'items' => array(
+        array(
+          'taskId' => $st_child_open->getID(),
+          'release' => '2.130',
+          'priority' => 'low',
+          'tagsRemove' => array($sample_tag['phid']),
+        ),
+      ),
+    ));
+    $c_by_id = array();
+    foreach ($after_commit['tasks'] as $ctr) {
+      $c_by_id[$ctr['id']] = $ctr;
+    }
+    t_assert(
+      $c_by_id[$st_child_open->getID()]['releases'] === array('2.130')
+        && (int)$c_by_id[$st_child_open->getID()]['priorityValue'] === 25
+        && !in_array($sample_tag['name'], $c_by_id[$st_child_open->getID()]['tags'], true),
+      'RoadmapGraph::commitBatch coalesces release move, priority update, and tag removal atomically');
   } finally {
     unset($env2);
   }

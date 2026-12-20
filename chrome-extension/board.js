@@ -159,6 +159,16 @@
         return resp.users || [];
       });
     },
+    searchProjects: function (query, pattern) {
+      return sendBg({
+        type: "searchProjects",
+        origin: origin,
+        query: query || "",
+        pattern: pattern || ""
+      }).then(function (resp) {
+        return resp.projects || [];
+      });
+    },
     toggleDoneStatus: function (statusKey, statusName) {
       return sendBg({
         type: "toggleDoneStatus",

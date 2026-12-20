@@ -1473,6 +1473,444 @@ def run_standalone_tests(browser):
         and page.locator('.rm-card[data-id="4"]').get_attribute("draggable") == "true",
         "Pressing Esc exits Select Mode, hides checkboxes, and restores drag-and-drop",
     )
+
+    # Inline Tag Editor + Bulk Tri-State Tags + Named Staging / Draft Mode (batches, Live<->Staged, Export/Import JSON, Conflict Push, Amber Rollback)
+    data_stage = sample_fixture_data(editable=True)
+    data_stage["mode"] = "phabricator"
+    data_stage["api"] = "http://mock-roadmap.local/api"
+    data_stage["csrf"] = "mock-csrf"
+    data_stage["tags"] = ["Alpha", "Beta", "Gamma"]
+    data_stage["tagPhids"] = {
+        "Alpha": "PHID-PROJ-ALPHA",
+        "Beta": "PHID-PROJ-BETA",
+        "Gamma": "PHID-PROJ-GAMMA",
+    }
+    data_stage["priorities"] = [
+        {"value": 100, "name": "Unbreak Now!", "keyword": "unbreak"},
+        {"value": 80, "name": "High", "keyword": "high"},
+        {"value": 50, "name": "Normal", "keyword": "normal"},
+        {"value": 25, "name": "Low", "keyword": "low"},
+    ]
+    data_stage["statuses"] = [
+        {"value": "open", "name": "Open", "closed": False},
+        {"value": "resolved", "name": "Resolved", "closed": True},
+    ]
+    for t in data_stage["tasks"]:
+        if t["id"] == 1:
+            t["subtaskIds"] = [10, 11, 12]
+        elif t["id"] == 10:
+            t["closed"] = False
+            t["status"] = "open"
+            t["statusName"] = "Open"
+            t["priority"] = "Normal"
+            t["priorityValue"] = 50
+            t["subtaskIds"] = []
+            t["tags"] = ["Alpha"]
+        elif t["id"] == 11:
+            t["parentIds"] = [1]
+            t["tags"] = ["Alpha", "Beta"]
+        elif t["id"] == 12:
+            t["tags"] = []
+
+    mock_requests = []
+
+    def handle_mock_api(route):
+        body = json.loads(route.request.post_data or "{}")
+        mock_requests.append(body)
+        if body.get("action") == "searchProjects":
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "ok": True,
+                    "projects": [
+                        {"name": "Alpha", "phid": "PHID-PROJ-ALPHA"},
+                        {"name": "Beta", "phid": "PHID-PROJ-BETA"},
+                        {"name": "Gamma", "phid": "PHID-PROJ-GAMMA"},
+                    ],
+                }),
+            )
+            return
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True}),
+        )
+
+    page.route("http://mock-roadmap.local/api", handle_mock_api)
+    page.set_content(build_fixture_html(data_stage, editable=True))
+    page.wait_for_selector(".rm-col")
+
+    # 1. Single-task inline tag editor opens on .rm-tag-row click, adds Gamma, saves setTags
+    page.locator('.rm-card[data-id="10"] .rm-tag-row').click()
+    page.wait_for_selector(".rm-tag-pop", timeout=4000)
+    page.locator(".rm-tag-pop .rm-quick-search").fill("Gam")
+    page.wait_for_timeout(120)
+    page.locator(".rm-tag-ac-item", has_text="Gamma").first.click()
+    page.locator(".rm-tag-save-btn").click()
+    page.wait_for_timeout(150)
+    set_tag_calls = [r for r in mock_requests if r.get("action") == "setTags"]
+    t_assert(
+        len(set_tag_calls) == 1
+        and "PHID-PROJ-GAMMA" in (set_tag_calls[0].get("addPhids") or [])
+        and "Gamma" in (page.locator('.rm-card[data-id="10"] .rm-tag-row').text_content() or ""),
+        f"Inline Tag Editor adds Gamma via autocomplete and sends setTags (calls={set_tag_calls})",
+    )
+
+    # 2. Multi-select Bulk tri-state Tags: T10 has Alpha+Gamma, T11 has Alpha+Beta -> click Beta (~ 1/2) -> + Add to all -> Apply -> Ctrl+Z restores
+    page.locator("#rm-select-mode").click()
+    page.wait_for_timeout(80)
+    # Regression check: folded past column must hide its Select all button
+    folded_sel_visible = page.evaluate("""() => {
+        const b = document.querySelector('.rm-col.is-folded .rm-col-sel-btn');
+        return !!b && b.offsetParent !== null;
+    }""")
+    t_assert(
+        not folded_sel_visible,
+        "Folded release columns must hide the Select all button",
+    )
+    page.locator('.rm-card[data-id="10"] .rm-title').click()
+    page.locator('.rm-card[data-id="11"] .rm-title').click()
+    page.wait_for_timeout(80)
+    page.locator("#rm-bulk-bar button", has_text="Tags").click()
+    page.wait_for_selector(".rm-tag-pop", timeout=4000)
+    page.wait_for_timeout(150)
+    # Regression check: Bulk Tags popover repositions cleanly ABOVE #rm-bulk-bar and inside viewport even after autocomplete expands
+    tag_pop_geom = page.evaluate("""() => {
+        const pop = document.querySelector('.rm-tag-pop').getBoundingClientRect();
+        const bar = document.querySelector('#rm-bulk-bar').getBoundingClientRect();
+        const save = document.querySelector('.rm-tag-save-btn').getBoundingClientRect();
+        return {
+            popBottom: pop.bottom,
+            barTop: bar.top,
+            saveBottom: save.bottom,
+            vh: window.innerHeight
+        };
+    }""")
+    t_assert(
+        tag_pop_geom["popBottom"] <= tag_pop_geom["barTop"] + 2
+        and tag_pop_geom["saveBottom"] <= tag_pop_geom["vh"] - 4,
+        f"Bulk Tags popover must stay cleanly above #rm-bulk-bar and within viewport after autocomplete loads (got {tag_pop_geom})",
+    )
+    beta_chip = page.locator(".rm-tag-chip", has_text="Beta").first
+    t_assert(
+        "1/2" in (beta_chip.text_content() or ""),
+        f"Bulk Tags shows mixed count (1/2) for Beta across T10 & T11 (got {beta_chip.text_content()!r})",
+    )
+    beta_chip.click()
+    page.locator(".rm-tag-save-btn").click()
+    page.wait_for_timeout(150)
+    bulk_tag_calls = [r for r in mock_requests if r.get("action") == "bulk" and r.get("op") == "editTags"]
+    t_assert(
+        len(bulk_tag_calls) == 1
+        and "PHID-PROJ-BETA" in (bulk_tag_calls[0].get("addPhids") or [])
+        and "Beta" in (page.locator('.rm-card[data-id="10"] .rm-tag-row').text_content() or ""),
+        f"Bulk tri-state Tags adds Beta to T10 cleanly (calls={bulk_tag_calls})",
+    )
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(150)
+    t_assert(
+        "Beta" not in (page.locator('.rm-card[data-id="10"] .rm-tag-row').text_content() or "")
+        and "Beta" in (page.locator('.rm-card[data-id="11"] .rm-tag-row').text_content() or ""),
+        "Bulk Tags Ctrl+Z restores exact per-task original tags (removes Beta from T10, keeps Beta on T11)",
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(80)
+
+    # 3. Named Staging / Draft Mode: zero Phabricator writes until Push, silent Undo/Redo, Live<->Staged toggle, Review drawer, Export/Import JSON, Coalesced Push + Amber Rollback
+    mock_requests.clear()
+    page.locator("#rm-draft-toggle").click()
+    page.wait_for_selector("#rm-draft-bar:not([hidden])", timeout=4000)
+    # Rename plan
+    page.locator("#rm-draft-rename").click()
+    page.wait_for_selector(".rm-modal input", timeout=3000)
+    page.locator(".rm-modal input").fill("Q4 Release Cleanup")
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        "Q4 Release Cleanup" in (page.locator("#rm-draft-plan-sel").text_content() or ""),
+        "Named Staging Plan can be renamed via in-board modal",
+    )
+
+    # Stage 2 changes on T10 (priority -> High AND release -> 2.130) -> verify ZERO network writes & coalesced summary!
+    page.locator('.rm-card[data-id="10"] .rm-prio-btn').click()
+    page.locator(".rm-quick-pop .rm-quick-item", has_text="High").first.click()
+    page.wait_for_timeout(100)
+    page.locator('.rm-card[data-id="10"]').click(button="right")
+    page.locator("#rm-menu button", has_text="Set release").click()
+    page.locator("#rm-menu button", has_text="2.130").first.click()
+    page.wait_for_timeout(100)
+    t_assert(
+        len(mock_requests) == 0
+        and page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="10"].is-staged').count() == 1
+        and "1 task" in (page.locator("#rm-draft-summary").text_content() or "")
+        and "2 edits" in (page.locator("#rm-draft-summary").text_content() or ""),
+        f"Draft Mode stages multiple edits on T10 with 0 network calls and coalesces into 1 push (reqs={len(mock_requests)}, sum={page.locator('#rm-draft-summary').text_content()!r})",
+    )
+
+    # Toggle Live vs Staged view
+    page.locator("#rm-draft-view-live").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="10"]').count() == 1,
+        "Live view toggle shows T10 still in original release 2.120",
+    )
+    page.locator("#rm-draft-view-staged").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="10"]').count() == 1,
+        "Staged view toggle restores simulated T10 position in 2.130",
+    )
+
+    # Silent Ctrl+Z undo & Ctrl+Y redo in Draft Mode (still 0 network calls!)
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(80)
+    t_assert(
+        len(mock_requests) == 0
+        and page.locator('.rm-col[data-release="2.120"] .rm-card[data-id="10"]').count() == 1,
+        "Draft Mode Ctrl+Z silently undoes T10 release move back to 2.120 with 0 network calls",
+    )
+    page.keyboard.press("Control+y")
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator('.rm-col[data-release="2.130"] .rm-card[data-id="10"]').count() == 1,
+        "Draft Mode Ctrl+Y silently redoes T10 release move to 2.130",
+    )
+
+    # Regression check: Adding a 2nd named draft plan and switching back to the 1st preserves the 1st plan's Undo stack
+    plan1_id = page.locator("#rm-draft-plan-sel").input_value()
+    page.locator("#rm-draft-new").click()
+    page.wait_for_selector(".rm-modal input", timeout=3000)
+    page.locator(".rm-modal input").fill("Second Plan")
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(80)
+    t_assert(
+        page.locator("#rm-draft-undo").is_disabled(),
+        "Brand-new second draft plan starts with Undo disabled",
+    )
+    page.locator("#rm-draft-plan-sel").select_option(plan1_id)
+    page.wait_for_timeout(80)
+    t_assert(
+        not page.locator("#rm-draft-undo").is_disabled(),
+        "Switching back to first draft plan preserves its Undo stack (Undo button stays enabled)",
+    )
+
+    # Export JSON & Import external logical batch JSON into a new named plan
+    page.locator("#rm-draft-export").click()
+    page.wait_for_timeout(80)
+    exported_plan = json.loads(page.evaluate("() => window.__rmLastExportedPlanJson || '{}'"))
+    t_assert(
+        exported_plan.get("schemaVersion") == 1
+        and exported_plan.get("planName") == "Q4 Release Cleanup"
+        and len(exported_plan.get("batches") or []) == 1,
+        f"Export Plan JSON produces valid schemaVersion 1 payload (got {exported_plan})",
+    )
+
+    sample_ai_plan = json.dumps({
+        "schemaVersion": 1,
+        "planName": "Imported Triage Plan",
+        "batches": [
+            {
+                "id": "ai-batch-1",
+                "title": "Priority deflation",
+                "source": "ai",
+                "rationale": "Demote routine task to Normal and move to 2.130",
+                "items": [
+                    {
+                        "taskId": 10,
+                        "rationale": "Non-blocking enhancement",
+                        "changes": {"release": "2.130", "priority": "low"},
+                    }
+                ],
+            }
+        ],
+    })
+    page.locator("#rm-draft-import").click()
+    page.wait_for_selector("#rm-import-plan-json", timeout=3000)
+    page.locator("#rm-import-plan-json").fill(sample_ai_plan)
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(120)
+    t_assert(
+        page.locator("#rm-stage-drawer").is_visible()
+        and "Priority deflation" in (page.locator("#rm-stage-drawer").text_content() or "")
+        and "Open Task Release Impact" in (page.locator("#rm-stage-drawer").text_content() or ""),
+        "Importing Plan JSON opens Staging Review Drawer with logical batch card and release impact summary",
+    )
+
+    # Push coalesced batch -> sends ONE commitBatch request + displays distinct amber Rollback banner
+    page.locator("#rm-draft-push").click()
+    page.wait_for_selector(".rm-modal", timeout=3000)
+    t_assert(
+        "1 single Phabricator notification" in (page.locator(".rm-modal").text_content() or ""),
+        "Push modal confirms coalesced single-notification update count",
+    )
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(150)
+    commit_calls = [r for r in mock_requests if r.get("action") == "commitBatch"]
+    t_assert(
+        len(commit_calls) == 1
+        and len(commit_calls[0].get("items") or []) == 1
+        and commit_calls[0]["items"][0].get("release") == "2.130"
+        and commit_calls[0]["items"][0].get("priority") == "low"
+        and page.locator("#rm-rollback-banner").is_visible()
+        and page.locator("#rm-rollback-push-btn").is_visible(),
+        f"Push sends ONE coalesced commitBatch call and shows distinct amber post-push Rollback banner (calls={commit_calls})",
+    )
+
+    # Clicking Rollback last push opens explicit confirmation modal and sends inverse commitBatch
+    page.locator("#rm-rollback-push-btn").click()
+    page.wait_for_selector(".rm-modal", timeout=3000)
+    t_assert(
+        "notifications from the original push were already sent" in (page.locator(".rm-modal").text_content() or ""),
+        "Post-push Rollback modal explicitly warns that notifications were already sent",
+    )
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(150)
+    commit_calls2 = [r for r in mock_requests if r.get("action") == "commitBatch"]
+    t_assert(
+        len(commit_calls2) == 2
+        and commit_calls2[1]["items"][0].get("release") == "2.120"
+        and page.locator("#rm-rollback-banner").is_hidden(),
+        f"Confirming Rollback sends inverse commitBatch restoring 2.120 and hides banner (calls={commit_calls2})",
+    )
+    page.unroute("http://mock-roadmap.local/api")
+
+    # Regression check: Cross-column wires on Workboard with 2 subtasks moved in Draft Mode + scroll away & scroll back
+    wb_wire_data = {
+        "boardType": "workboard",
+        "mode": "standalone",
+        "projectId": 99,
+        "projectName": "Wire Regression Board",
+        "projectUri": "https://phab.example/project/board/99/",
+        "rootId": 0,
+        "pattern": "2.#",
+        "currentRelease": "2.120",
+        "conduit": {"endpoint": "https://phab.example", "token": "tok", "daysField": "points"},
+        "releases": [
+            {"name": "2.120", "phid": "PHID-PROJ-2120", "capacity": 20},
+            {"name": "2.130", "phid": "PHID-PROJ-2130", "capacity": 20},
+        ],
+        "columns": [{"phid": "PHID-COL-1", "name": "Sprint"}],
+        "priorities": [{"value": 50, "name": "Normal", "keyword": "normal"}],
+        "statuses": [{"value": "open", "name": "Open", "closed": False}],
+        "tasks": [
+            {
+                "id": 500, "phid": "PHID-TASK-500", "monogram": "T500", "title": "Parent of Two",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "alice",
+                "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None,
+                "fibonacci": 3, "hasRoadmap": False, "releases": ["2.120"], "tags": [],
+                "columnPHID": "PHID-COL-1", "columnName": "Sprint",
+                "subtaskIds": [501, 502], "parentIds": [], "uri": "https://phab.example/T500",
+                "isRoot": False, "locked": False,
+            },
+            {
+                "id": 501, "phid": "PHID-TASK-501", "monogram": "T501", "title": "Child One",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "bob",
+                "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None,
+                "fibonacci": 2, "hasRoadmap": False, "releases": ["2.120"], "tags": [],
+                "columnPHID": "PHID-COL-1", "columnName": "Sprint",
+                "subtaskIds": [], "parentIds": [500], "uri": "https://phab.example/T501",
+                "isRoot": False, "locked": False,
+            },
+            {
+                "id": 502, "phid": "PHID-TASK-502", "monogram": "T502", "title": "Child Two",
+                "status": "open", "statusName": "Open", "closed": False, "owner": "carol",
+                "priority": "Normal", "priorityValue": 50, "points": None, "due": None, "dueEpoch": None,
+                "fibonacci": 2, "hasRoadmap": False, "releases": ["2.120"], "tags": [],
+                "columnPHID": "PHID-COL-1", "columnName": "Sprint",
+                "subtaskIds": [], "parentIds": [500], "uri": "https://phab.example/T502",
+                "isRoot": False, "locked": False,
+            },
+        ] + [
+            {
+                "id": 600 + k, "phid": f"PHID-TASK-{600 + k}", "monogram": f"T{600 + k}", "title": f"Filler {k}",
+                "status": "open", "statusName": "Open", "closed": False, "owner": None,
+                "priority": "Low", "priorityValue": 25, "points": None, "due": None, "dueEpoch": None,
+                "fibonacci": 1, "hasRoadmap": False, "releases": ["2.120"], "tags": [],
+                "columnPHID": "PHID-COL-1", "columnName": "Sprint",
+                "subtaskIds": [], "parentIds": [], "uri": f"https://phab.example/T{600 + k}",
+                "isRoot": False, "locked": False,
+            }
+            for k in range(20)
+        ],
+    }
+    page.set_content(build_fixture_html(wb_wire_data, editable=True))
+    page.wait_for_selector('.rm-card[data-id="500"]', timeout=4000)
+    page.locator("#rm-draft-toggle").click()
+    page.wait_for_selector("#rm-draft-bar:not([hidden])", timeout=4000)
+    page.locator('.rm-card[data-id="500"]').click(button="right")
+    page.locator("#rm-menu button", has_text="Set release").click()
+    page.locator("#rm-menu button", has_text="2.130").first.click()
+    page.wait_for_timeout(200)
+    both_arrows_count = page.locator('#rm-wires path[data-to="500"]').count()
+    t_assert(
+        both_arrows_count == 2,
+        f"Moving parent T500 of 2 subtasks to 2.130 in Draft Mode must draw both cross-column arrows (got {both_arrows_count})",
+    )
+    # Scroll 2.120 column all the way down so T501 & T502 leave viewport (0 visible wires), then scroll back to top -> both arrows must return!
+    page.evaluate("""() => {
+        const nest = document.querySelector('.rm-col[data-release="2.120"] .rm-col-nest');
+        nest.scrollTop = nest.scrollHeight;
+        nest.dispatchEvent(new Event('scroll'));
+    }""")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+        const nest = document.querySelector('.rm-col[data-release="2.120"] .rm-col-nest');
+        nest.scrollTop = 0;
+        nest.dispatchEvent(new Event('scroll'));
+    }""")
+    page.wait_for_timeout(150)
+    arrows_after_scroll = page.locator('#rm-wires path[data-to="500"]').count()
+    t_assert(
+        arrows_after_scroll == 2,
+        f"Scrolling Workboard column away (0 visible wires) and back must restore both cross-column arrows (got {arrows_after_scroll})",
+    )
+    # Regression check: Importing a cyclic parentId in Draft Mode must never blow out column width
+    cyclic_plan = json.dumps({
+        "schemaVersion": 1,
+        "planName": "Cyclic Guard Plan",
+        "batches": [{
+            "id": "b-cyc",
+            "title": "Bad cycle",
+            "source": "import",
+            "items": [
+                {"taskId": 500, "changes": {"parentId": 501}}
+            ],
+        }],
+    })
+    page.locator("#rm-draft-import").click()
+    page.wait_for_selector("#rm-import-plan-json", timeout=3000)
+    page.locator("#rm-import-plan-json").fill(cyclic_plan)
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(150)
+    col_w = page.evaluate("() => document.querySelector('.rm-col[data-release=\"2.120\"]').getBoundingClientRect().width")
+    t_assert(
+        col_w <= 500,
+        f"Cyclic parentId in Draft Mode must be guarded and keep column width normal (got {col_w}px)",
+    )
+    # Regression check: Delete button works both for multi-plan delete and sole-plan reset
+    t_assert(
+        page.locator("#rm-draft-delete").is_visible() and not page.locator("#rm-draft-delete").is_disabled(),
+        "Delete button is visible and enabled in Draft bar whenever the active plan has staged edits",
+    )
+    # Delete imported Plan 2 -> switches back to Plan 1 (which still has T500 moved)
+    page.locator("#rm-draft-delete").click()
+    page.wait_for_selector(".rm-modal button[type='submit']", timeout=3000)
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(100)
+    # Now only 1 plan remains — Delete must STILL be visible & enabled, and confirming clears it to empty!
+    t_assert(
+        page.locator("#rm-draft-delete").is_visible() and not page.locator("#rm-draft-delete").is_disabled(),
+        "Delete button remains visible and enabled even when only one plan exists with staged edits",
+    )
+    page.locator("#rm-draft-delete").click()
+    page.wait_for_selector(".rm-modal button[type='submit']", timeout=3000)
+    page.locator(".rm-modal button[type='submit']").click()
+    page.wait_for_timeout(100)
+    t_assert(
+        "No staged changes" in (page.locator("#rm-draft-summary").text_content() or ""),
+        "Confirming Delete on the sole remaining plan clears and resets it cleanly",
+    )
     ctx.close()
 
 
@@ -2382,6 +2820,39 @@ def run_live_tests(browser):
             )
         finally:
             destroy_temp_tasks(temp_wb_ids)
+
+        # 11p. Live Draft Mode persistence: Undo stack survives full page reload (F5)
+        page.evaluate("() => { Object.keys(localStorage).filter(k => k.startsWith('rm-staging-v1:')).forEach(k => localStorage.removeItem(k)); }")
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#rm-draft-toggle", timeout=10000)
+        page.locator("#rm-draft-toggle").click()
+        page.wait_for_selector("#rm-draft-bar:not([hidden])", timeout=4000)
+        first_card = page.locator('.rm-col[data-release="REL (2.120)"] .rm-card').first
+        first_card_id = first_card.get_attribute("data-id")
+        first_card.locator(".rm-prio-btn").click()
+        page.locator(".rm-quick-pop .rm-quick-item", has_text="Low").first.click()
+        page.wait_for_timeout(120)
+        t_assert(
+            not page.locator("#rm-draft-undo").is_disabled(),
+            "Live Draft Mode enables Undo immediately after staging an edit",
+        )
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#rm-draft-toggle", timeout=10000)
+        page.locator("#rm-draft-toggle").click()
+        page.wait_for_selector("#rm-draft-bar:not([hidden])", timeout=4000)
+        t_assert(
+            not page.locator("#rm-draft-undo").is_disabled()
+            and page.locator(f'.rm-card[data-id="{first_card_id}"].is-staged').count() == 1,
+            "Draft Mode Undo button and staged edits persist cleanly across full page reload (F5)",
+        )
+        page.locator("#rm-draft-undo").click()
+        page.wait_for_timeout(120)
+        t_assert(
+            "No staged changes" in (page.locator("#rm-draft-summary").text_content() or ""),
+            "Clicking persisted Undo after reload reverts the staged edit cleanly",
+        )
+        page.locator("#rm-draft-toggle").click()
+        page.evaluate("() => { Object.keys(localStorage).filter(k => k.startsWith('rm-staging-v1:')).forEach(k => localStorage.removeItem(k)); }")
 
         page.screenshot(path=str(SHOTS_DIR / "live-workboard.png"))
 

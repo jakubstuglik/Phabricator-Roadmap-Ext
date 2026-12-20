@@ -268,6 +268,7 @@ final class RoadmapConduit {
 
     $records = array();
     $all_tags_set = array();
+    $tag_phids = array();
     foreach ($this->tasks as $task) {
       $rels = array();
       $tags = array();
@@ -284,6 +285,7 @@ final class RoadmapConduit {
               $tags[] = $p_name;
             }
             $all_tags_set[$p_name] = true;
+            $tag_phids[$p_name] = $project_phid;
           }
         }
       }
@@ -359,6 +361,7 @@ final class RoadmapConduit {
       'api' => null,
       'csrf' => null,
       'tags' => $all_tags,
+      'tagPhids' => $tag_phids ? $tag_phids : new stdClass(),
       'conduit' => $editable ? array(
         'endpoint' => rtrim($public_base, '/'),
         'token' => $token,

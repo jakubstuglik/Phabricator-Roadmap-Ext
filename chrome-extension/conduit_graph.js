@@ -1109,6 +1109,7 @@
     var doneStatuses = parseTagPatternList(opts.doneStatuses);
     var markMode = normalizeMarkMode(opts.roadmapMarkMode, typeof opts.onPinTask === "function");
     var allTagsSet = {};
+    var tagPhidsMap = {};
     var records = [];
     Object.keys(tasks).forEach(function (phid) {
       var task = tasks[phid];
@@ -1129,6 +1130,7 @@
             taskTags.push(nm);
           }
           allTagsSet[nm] = true;
+          tagPhidsMap[nm] = pPhids[i];
         }
         if (roadmapTags.length && matchesRoadmapTag(nm, roadmapTags)) {
           hasRoadmapTag = true;
@@ -1229,6 +1231,7 @@
       roadmapMarkMode: markMode,
       primaryRoadmapTag: firstConcreteTag(roadmapTags),
       tags: allTagsArr,
+      tagPhids: tagPhidsMap,
       users: activeUsers,
       statuses: statusInfo.statuses,
       priorities: priorityList,
@@ -1298,6 +1301,71 @@
     return keep;
   }
 
+  function buildTagDeltaTxns(addPhids, removePhids, releasePhidSet) {
+    var relSet = releasePhidSet || {};
+    var addMap = {};
+    var remMap = {};
+    var addList = Array.isArray(addPhids) ? addPhids : [];
+    var remList = Array.isArray(removePhids) ? removePhids : [];
+    for (var i = 0; i < addList.length; i++) {
+      var ap = String(addList[i] || "").trim();
+      if (ap && !relSet[ap]) { addMap[ap] = true; }
+    }
+    for (var j = 0; j < remList.length; j++) {
+      var rp = String(remList[j] || "").trim();
+      if (rp && !relSet[rp] && !addMap[rp]) { remMap[rp] = true; }
+    }
+    var adds = Object.keys(addMap);
+    var rems = Object.keys(remMap);
+    var txns = [];
+    if (rems.length) {
+      txns.push({ type: "projects.remove", value: rems });
+    }
+    if (adds.length) {
+      txns.push({ type: "projects.add", value: adds });
+    }
+    return txns;
+  }
+
+  function releasePhidLookup(releasesArr) {
+    var set = {};
+    var arr = Array.isArray(releasesArr) ? releasesArr : [];
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].phid) {
+        set[arr[i].phid] = true;
+      }
+    }
+    return set;
+  }
+
+  async function searchProjects(call, query, pattern) {
+    var effPattern = releasePatternOk(pattern) ? String(pattern).trim() : DEFAULT_PATTERN;
+    var q = String(query || "").trim();
+    var constraints = { isArchived: false };
+    if (q) {
+      constraints.query = q;
+    }
+    var res = await call("project.search", {
+      constraints: constraints,
+      limit: 40
+    });
+    var rows = (res && Array.isArray(res.data)) ? res.data : [];
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var name = (row && row.fields && row.fields.name) ? String(row.fields.name) : "";
+      if (!name || !row.phid || isReleaseName(name, effPattern)) {
+        continue;
+      }
+      out.push({ name: name, phid: row.phid });
+      if (out.length >= 25) {
+        break;
+      }
+    }
+    out.sort(function (a, b) { return naturalCompare(a.name, b.name); });
+    return out;
+  }
+
   async function tryFastSingleTaskEdit(call, payload) {
     if (!payload || !payload.taskPhid) {
       return false;
@@ -1317,6 +1385,9 @@
       txns = [{ type: "column", value: [String(payload.columnPHID)] }];
     } else if (action === "close") {
       txns = [{ type: "status", value: "resolved" }];
+    } else if (action === "setTags") {
+      txns = buildTagDeltaTxns(payload.addPhids, payload.removePhids, null);
+      if (!txns.length) { return true; }
     }
     if (!txns) {
       return false;
@@ -1348,6 +1419,9 @@
     if (op === "close") {
       return [{ type: "status", value: "resolved" }];
     }
+    if (op === "editTags") {
+      return buildTagDeltaTxns(payload.addPhids, payload.removePhids, null);
+    }
     return null;
   }
 
@@ -1368,6 +1442,9 @@
     var txns = buildUniformBulkTxns(payload);
     if (!txns) {
       return false;
+    }
+    if (!txns.length) {
+      return true;
     }
     var seen = {};
     var specs = [];
@@ -1451,7 +1528,108 @@
       if (!item.columnPHID) { return null; }
       return [{ type: "column", value: [String(item.columnPHID)] }];
     }
+    if (op === "editTags") {
+      var tTxns = buildTagDeltaTxns(item.addPhids, item.removePhids, null);
+      return tTxns.length ? tTxns : null;
+    }
     return null;
+  }
+
+  function buildCommitBatchItemTxns(item, task, graph) {
+    var txns = [];
+    if (!item || !task) {
+      return txns;
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "status") && item.status) {
+      txns.push({ type: "status", value: String(item.status) });
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "priority") && item.priority) {
+      txns.push({ type: "priority", value: String(item.priority) });
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "ownerPHID")) {
+      txns.push({ type: "owner", value: item.ownerPHID || null });
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "columnPHID") && item.columnPHID) {
+      txns.push({ type: "column", value: [String(item.columnPHID)] });
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "days") && graph && graph.conduit && graph.conduit.daysField) {
+      var daysVal = (item.days === null || item.days === "" || item.days === undefined) ? null : Number(item.days);
+      txns.push({ type: graph.conduit.daysField, value: daysVal });
+    }
+
+    // Coalesce release move + tag additions/removals into at most ONE projects.remove and ONE projects.add.
+    var relSet = releasePhidLookup(graph && graph.releases);
+    var addMap = {};
+    var remMap = {};
+    if (Object.prototype.hasOwnProperty.call(item, "release")) {
+      var targetRel = String(item.release || "").trim();
+      var relTxns = buildReleaseTransactions(task, targetRel, (graph && graph.releases) || []);
+      for (var ri = 0; ri < relTxns.length; ri++) {
+        var vals = relTxns[ri].value || [];
+        for (var vi = 0; vi < vals.length; vi++) {
+          if (relTxns[ri].type === "projects.add") {
+            addMap[vals[vi]] = true;
+          } else if (relTxns[ri].type === "projects.remove") {
+            remMap[vals[vi]] = true;
+          }
+        }
+      }
+    }
+    var tAdds = Array.isArray(item.tagsAdd) ? item.tagsAdd : [];
+    var tRems = Array.isArray(item.tagsRemove) ? item.tagsRemove : [];
+    for (var ti = 0; ti < tAdds.length; ti++) {
+      var ap = String(tAdds[ti] || "").trim();
+      if (ap && !relSet[ap]) {
+        addMap[ap] = true;
+        delete remMap[ap];
+      }
+    }
+    for (var tj = 0; tj < tRems.length; tj++) {
+      var rp = String(tRems[tj] || "").trim();
+      if (rp && !relSet[rp] && !addMap[rp]) {
+        remMap[rp] = true;
+      }
+    }
+    Object.keys(addMap).forEach(function (k) { delete remMap[k]; });
+    var finalRems = Object.keys(remMap);
+    var finalAdds = Object.keys(addMap);
+    if (finalRems.length) {
+      txns.push({ type: "projects.remove", value: finalRems });
+    }
+    if (finalAdds.length) {
+      txns.push({ type: "projects.add", value: finalAdds });
+    }
+    return txns;
+  }
+
+  async function applyGraphCommitBatch(call, graph, taskById, phidSet, payload) {
+    var items = Array.isArray(payload && payload.items) ? payload.items : [];
+    if (!items.length) {
+      throw new Error("Nothing to commit.");
+    }
+    var specs = [];
+    for (var i = 0; i < items.length && specs.length < 200; i++) {
+      var it = items[i];
+      if (!it) { continue; }
+      var tk = taskById[Number(it.taskId)];
+      if (!tk || tk.locked) { continue; }
+      var txns = buildCommitBatchItemTxns(it, tk, graph);
+      if (Object.prototype.hasOwnProperty.call(it, "parentId")) {
+        var pid = Number(it.parentId || 0);
+        var pTask = pid > 0 ? taskById[pid] : null;
+        if (pid > 0 && pid === tk.id) {
+          throw new Error("A task cannot be its own parent.");
+        }
+        var newParents = await computePreservedParents(call, tk.phid, pTask ? pTask.phid : null, phidSet);
+        txns.push({ type: "parents.set", value: newParents });
+      }
+      if (txns.length) {
+        specs.push({ objectIdentifier: tk.phid, transactions: txns });
+      }
+    }
+    if (specs.length) {
+      await runChunkedEdits(call, specs);
+    }
   }
 
   async function tryFastBulkUndo(call, payload) {
@@ -1780,6 +1958,15 @@
           });
         }
       }
+    } else if (action === "setTags") {
+      var stg = taskById[payload.taskId];
+      if (!stg) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var stgTxns = buildTagDeltaTxns(payload.addPhids, payload.removePhids, releasePhidLookup(graph.releases));
+      if (stgTxns.length) {
+        await call("maniphest.edit", { objectIdentifier: stg.phid, transactions: stgTxns });
+      }
+    } else if (action === "commitBatch") {
+      await applyGraphCommitBatch(call, graph, taskById, phidSet, payload);
     } else if (action === "create") {
       var title = String(payload.title || "").trim();
       if (!title) {
@@ -2256,6 +2443,7 @@
     var records = [];
     var openRelSet = {};
     var allTagSet = {};
+    var wbTagPhids = {};
 
     taskPhids.forEach(function (phid) {
       var row = rawByPhid[phid];
@@ -2279,6 +2467,7 @@
             tags.push(pnm);
           }
           allTagSet[pnm] = true;
+          wbTagPhids[pnm] = pPhids[i];
         }
         if (wbRoadmapTags.length && matchesRoadmapTag(pnm, wbRoadmapTags)) {
           hasRmTag = true;
@@ -2424,6 +2613,7 @@
       currentRelease: currentRelease,
       columns: columns,
       tags: allTags,
+      tagPhids: wbTagPhids,
       users: activeUsers,
       statuses: wbStatusInfo.statuses,
       priorities: wbPriorityList,
@@ -2688,6 +2878,15 @@
           await call("maniphest.edit", { objectIdentifier: subMoves[sm].phid, transactions: sTxns });
         }
       }
+    } else if (action === "setTags") {
+      var wStg = taskById[payload.taskId];
+      if (!wStg) { throw new Error("Task T" + payload.taskId + " not found on board."); }
+      var wStgTxns = buildTagDeltaTxns(payload.addPhids, payload.removePhids, releasePhidLookup(graph.releases));
+      if (wStgTxns.length) {
+        await call("maniphest.edit", { objectIdentifier: wStg.phid, transactions: wStgTxns });
+      }
+    } else if (action === "commitBatch") {
+      await applyGraphCommitBatch(call, graph, taskById, phidSet, payload);
     } else if (action === "create") {
       var title = String(payload.title || "").trim();
       if (!title) { throw new Error("Title is required."); }
@@ -2943,6 +3142,9 @@
     loadRoadmapGraph: loadRoadmapGraph,
     loadWorkboardGraph: loadWorkboardGraph,
     buildReleaseTransactions: buildReleaseTransactions,
+    buildTagDeltaTxns: buildTagDeltaTxns,
+    buildCommitBatchItemTxns: buildCommitBatchItemTxns,
+    searchProjects: searchProjects,
     computePreservedParents: computePreservedParents,
     applyMutation: applyMutation,
     applyWorkboardMutation: applyWorkboardMutation,

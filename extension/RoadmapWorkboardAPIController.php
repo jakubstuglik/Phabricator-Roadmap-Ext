@@ -94,6 +94,37 @@ final class RoadmapWorkboardAPIController extends PhabricatorController {
             $pattern,
             $days,
             $load_options);
+        } else if ($action === 'commitBatch') {
+          $graph = RoadmapWorkboardGraph::commitBatch(
+            $viewer,
+            $id,
+            $payload,
+            $pattern,
+            $days,
+            $load_options);
+        } else if ($action === 'searchProjects') {
+          $use_pat = $pattern;
+          if ($use_pat === null || $use_pat === '') {
+            $use_pat = RoadmapGraph::defaultReleasePattern();
+          }
+          $projects = RoadmapGraph::searchProjects(
+            $viewer,
+            (string)idx($payload, 'query', ''),
+            $use_pat);
+          return $this->json(array('ok' => true, 'projects' => $projects));
+        } else if ($action === 'setTags') {
+          $use_pat = $pattern;
+          if ($use_pat === null || $use_pat === '') {
+            $cur = RoadmapWorkboardGraph::load($viewer, $id, $pattern, $days, $load_options);
+            $use_pat = ($cur && !empty($cur['pattern'])) ? $cur['pattern'] : RoadmapGraph::defaultReleasePattern();
+          }
+          RoadmapGraph::setTags(
+            $viewer,
+            (int)idx($payload, 'taskId'),
+            is_array(idx($payload, 'addPhids')) ? $payload['addPhids'] : array(),
+            is_array(idx($payload, 'removePhids')) ? $payload['removePhids'] : array(),
+            $use_pat);
+          $graph = RoadmapWorkboardGraph::load($viewer, $id, $use_pat, $days, $load_options);
         } else if ($action === 'setColumn') {
           RoadmapGraph::setColumn(
             $viewer,

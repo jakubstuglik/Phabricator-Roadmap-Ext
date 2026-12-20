@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-20
+
+### Added
+- **Inline & Multi-Select Tag Editing (PHP Server Extension + Chrome Extension + Standalone `--edit`):**
+  - Hovering any editable card's tag area (or `+ tag` hint on untagged cards) reveals a subtle dashed frame (`Click to edit tags`) and opens a Phabricator-style autocomplete tokenizer popover backed by live project search (`action: "searchProjects"` / `PhabricatorProjectQuery` / Conduit `project.search`), also accessible via right-click → **Edit tags**.
+  - Added a tri-state **`Tags ▾`** bulk editor on `#rm-bulk-bar` for Select Mode so multi-selected tasks with differing tag sets can add/remove tags cleanly via per-task deltas with full `Ctrl+Z` undo.
+  - Release-pattern tags are automatically excluded from the Tag Editor so release band placement stays safely managed by drag-and-drop and the Release picker.
+- **Named Staging / Draft Mode (`Draft` Toolbar Button — General, Source-Agnostic Change Staging):**
+  - Toggle **`Draft`** to stage edits locally in browser storage with **zero Phabricator writes and zero subscriber notifications** until explicitly pushed.
+  - Supports **multiple named plans per board** (create, rename, switch, delete), instant **Staged ↔ Live** view switching, silent local **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`), inline card diff badges (`2.112 → 2.113`, `High → Normal`, `+Tag`), and a collapsible side **Staging Review Drawer** organized into logical review batches with per-batch **Focus** spotlighting and release-load impact summary.
+  - **Import / Export Plan JSON (`schemaVersion: 1`):** Share named staging plans or import externally generated JSON change batches (e.g. from CLI/AI triage scripts) directly into the visual Staging Review Drawer.
+  - **Conflict-Checked Coalesced Atomic Push (`action: "commitBatch"`):** Detects live Phabricator changes since staging (offering per-conflict **Keep Live** vs **Overwrite**), skips fields that already match live, and merges all staged edits for the same task across all batches into a **single `maniphest.edit` / transaction call per task** (1 notification per touched task).
+  - **Distinct Post-Push Rollback Banner:** Displays a dedicated amber warning banner (`⚠ Pushed "<Plan Name>" … · Rollback last push`) with explicit confirmation modal (separate from Select Mode's `Ctrl+Z` undo).
+
+### Fixed
+- **Chrome GPU Compositor Stability on Large Boards:**
+  - Collapsed the `#rm-wires` `<svg>` overlay to `0×0` (`display: none`) when a board has zero cross-column dependency wires and short-circuited scroll-triggered wire redraws when none exist, eliminating unnecessary giant GPU texture allocations and scroll reflows on 500-task Workboards.
+
 ## [1.8.0] - 2026-12-19
 
 ### Added

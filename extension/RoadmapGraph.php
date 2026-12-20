@@ -133,6 +133,7 @@ final class RoadmapGraph {
     $roadmap_tags = self::roadmapTagPatterns();
     $done_statuses = self::doneStatuses();
     $all_tags_set = array();
+    $tag_phids = array();
     $records = array();
     foreach ($tasks as $phid => $task) {
       $releases = array();
@@ -150,6 +151,7 @@ final class RoadmapGraph {
             $tags[] = $name;
           }
           $all_tags_set[$name] = true;
+          $tag_phids[$name] = $project_phid;
         }
         if ($roadmap_tags && roadmap_is_roadmap_tag($name, $roadmap_tags)) {
           $has_roadmap_tag = true;
@@ -246,6 +248,7 @@ final class RoadmapGraph {
       'tasks' => $records,
       'releases' => $release_projects,
       'tags' => $all_tags,
+      'tagPhids' => $tag_phids ? $tag_phids : new stdClass(),
       'users' => self::listActiveUsers($viewer),
       'statuses' => self::listStatuses(),
       'priorities' => self::listPriorities(),
@@ -536,8 +539,135 @@ final class RoadmapGraph {
       foreach ($ids as $tid) {
         self::setStatus($viewer, $tid, 'resolved');
       }
+    } else if ($op === 'editTags') {
+      $add_phids = is_array(idx($payload, 'addPhids')) ? $payload['addPhids'] : array();
+      $remove_phids = is_array(idx($payload, 'removePhids')) ? $payload['removePhids'] : array();
+      foreach ($ids as $tid) {
+        self::setTags($viewer, $tid, $add_phids, $remove_phids, $pattern);
+      }
     } else {
       throw new Exception(pht('Unknown bulk operation "%s".', $op));
+    }
+  }
+
+  public static function searchProjects(PhabricatorUser $viewer, $query, $pattern = null) {
+    self::triggerLib();
+    if (!roadmap_release_pattern_ok($pattern)) {
+      $pattern = self::defaultReleasePattern();
+    }
+    $q = trim((string)$query);
+    $pq = id(new PhabricatorProjectQuery())
+      ->setViewer($viewer)
+      ->withStatuses(array(PhabricatorProjectStatus::STATUS_ACTIVE))
+      ->setLimit(40);
+    if ($q !== '') {
+      $tokens = preg_split('/\s+/', $q);
+      $clean = array();
+      foreach ($tokens as $tok) {
+        if ($tok !== '') {
+          $clean[] = $tok;
+        }
+      }
+      if ($clean) {
+        $pq->withNameTokens($clean);
+      }
+    }
+    $projects = $pq->execute();
+    $out = array();
+    foreach ($projects as $proj) {
+      $name = (string)$proj->getName();
+      if ($name === '' || roadmap_is_release_name($name, $pattern)) {
+        continue;
+      }
+      $out[] = array(
+        'name' => $name,
+        'phid' => $proj->getPHID(),
+      );
+      if (count($out) >= 25) {
+        break;
+      }
+    }
+    usort($out, array('RoadmapGraph', 'compareNamedRows'));
+    return $out;
+  }
+
+  public static function compareNamedRows($a, $b) {
+    return strnatcasecmp($a['name'], $b['name']);
+  }
+
+  private static function filterNonReleaseProjectPHIDs(
+    PhabricatorUser $viewer,
+    array $phids,
+    $pattern = null) {
+
+    self::triggerLib();
+    if (!roadmap_release_pattern_ok($pattern)) {
+      $pattern = self::defaultReleasePattern();
+    }
+    $clean = array();
+    foreach ($phids as $p) {
+      $ps = trim((string)$p);
+      if ($ps !== '') {
+        $clean[$ps] = $ps;
+      }
+    }
+    if (!$clean) {
+      return array();
+    }
+    $names = self::projectNames($viewer, array_values($clean));
+    $out = array();
+    foreach ($clean as $phid) {
+      if (isset($names[$phid]) && roadmap_is_release_name($names[$phid], $pattern)) {
+        continue;
+      }
+      $out[$phid] = $phid;
+    }
+    return $out;
+  }
+
+  public static function setTags(
+    PhabricatorUser $viewer,
+    $task_id,
+    array $add_phids,
+    array $remove_phids,
+    $pattern = null) {
+
+    $task = self::needTask($viewer, $task_id);
+    $add = self::filterNonReleaseProjectPHIDs($viewer, $add_phids, $pattern);
+    $remove = self::filterNonReleaseProjectPHIDs($viewer, $remove_phids, $pattern);
+    foreach (array_keys($add) as $phid) {
+      unset($remove[$phid]);
+    }
+    $current = array();
+    foreach ($task->getProjectPHIDs() as $cphid) {
+      $current[$cphid] = true;
+    }
+    foreach (array_keys($add) as $phid) {
+      if (isset($current[$phid])) {
+        unset($add[$phid]);
+      }
+    }
+    foreach (array_keys($remove) as $phid) {
+      if (!isset($current[$phid])) {
+        unset($remove[$phid]);
+      }
+    }
+    $value = array();
+    if ($add) {
+      $value['+'] = $add;
+    }
+    if ($remove) {
+      $value['-'] = $remove;
+    }
+    if ($value) {
+      self::apply($viewer, $task, array(
+        id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue(
+            'edge:type',
+            PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue($value),
+      ));
     }
   }
 
@@ -591,10 +721,238 @@ final class RoadmapGraph {
         if ($col !== '') {
           self::setColumn($viewer, $tid, $col);
         }
+      } else if ($op === 'editTags') {
+        $add_p = is_array(idx($item, 'addPhids')) ? $item['addPhids'] : array();
+        $rem_p = is_array(idx($item, 'removePhids')) ? $item['removePhids'] : array();
+        if ($add_p || $rem_p) {
+          self::setTags($viewer, $tid, $add_p, $rem_p, $pattern);
+        }
       } else {
         throw new Exception(pht('Unknown bulk undo operation "%s".', $op));
       }
     }
+  }
+
+  public static function commitBatchApply(
+    PhabricatorUser $viewer,
+    array $items,
+    $pattern,
+    $days_field = null,
+    array $in_graph_phids = array()) {
+
+    self::triggerLib();
+    if (!roadmap_release_pattern_ok($pattern)) {
+      $pattern = self::defaultReleasePattern();
+    }
+    if (!$items) {
+      throw new Exception(pht('Nothing to commit.'));
+    }
+    if (count($items) > 200) {
+      throw new Exception(pht('Batch commit is capped at 200 tasks per push.'));
+    }
+    $releases = self::releaseProjects($viewer, $pattern);
+    $rel_by_phid = array();
+    $rel_by_name = array();
+    foreach ($releases as $row) {
+      $rel_by_phid[$row['phid']] = $row['name'];
+      $rel_by_name[$row['name']] = $row['phid'];
+    }
+    $parent_edge_type = ManiphestTaskDependedOnByTaskEdgeType::EDGECONST;
+
+    foreach ($items as $item) {
+      if (!is_array($item)) {
+        continue;
+      }
+      $tid = (int)idx($item, 'taskId');
+      if ($tid <= 0) {
+        continue;
+      }
+      $task = self::needTask($viewer, $tid);
+      $xactions = array();
+
+      if (array_key_exists('status', $item)) {
+        $st = trim((string)$item['status']);
+        if ($st !== '') {
+          $xactions[] = id(new ManiphestTransaction())
+            ->setTransactionType(ManiphestTaskStatusTransaction::TRANSACTIONTYPE)
+            ->setNewValue($st);
+        }
+      }
+
+      if (array_key_exists('priority', $item)) {
+        $prio = trim((string)$item['priority']);
+        if ($prio !== '') {
+          $xactions[] = id(new ManiphestTransaction())
+            ->setTransactionType(ManiphestTaskPriorityTransaction::TRANSACTIONTYPE)
+            ->setNewValue($prio);
+        }
+      }
+
+      if (array_key_exists('ownerPHID', $item)) {
+        $owner = $item['ownerPHID'];
+        $owner_val = ($owner !== null && trim((string)$owner) !== '') ? trim((string)$owner) : null;
+        $xactions[] = id(new ManiphestTransaction())
+          ->setTransactionType(ManiphestTaskOwnerTransaction::TRANSACTIONTYPE)
+          ->setNewValue($owner_val);
+      }
+
+      if (array_key_exists('columnPHID', $item)) {
+        $col = trim((string)$item['columnPHID']);
+        if ($col !== '') {
+          $xactions[] = id(new ManiphestTransaction())
+            ->setTransactionType(PhabricatorTransactions::TYPE_COLUMNS)
+            ->setNewValue(array(array('columnPHID' => $col)));
+        }
+      }
+
+      if (array_key_exists('days', $item)) {
+        $raw_days = $item['days'];
+        $days_val = ($raw_days === null || $raw_days === '') ? null : (int)$raw_days;
+        if ($days_val !== null && $days_val < 1) {
+          throw new Exception(pht('Choose a positive number of days or None.'));
+        }
+        $fields = PhabricatorCustomField::getObjectFields(
+          $task,
+          PhabricatorCustomField::ROLE_EDIT);
+        $fields->readFieldsFromStorage($task);
+        foreach ($fields->getFields() as $fkey => $field) {
+          $fname = method_exists($field, 'getFieldName') ? $field->getFieldName() : '';
+          if (!self::fieldHit($fkey, $fname, array('fibonacci'), $days_field)) {
+            continue;
+          }
+          $xactions[] = id(new ManiphestTransaction())
+            ->setTransactionType(PhabricatorTransactions::TYPE_CUSTOMFIELD)
+            ->setMetadataValue('customfield:key', $fkey)
+            ->setOldValue($field->getOldValueForApplicationTransactions())
+            ->setNewValue($days_val);
+          break;
+        }
+      }
+
+      // Merge release move + tag additions/removals into ONE project edge transaction.
+      $proj_add = array();
+      $proj_rem = array();
+      $cur_projs = array();
+      foreach ($task->getProjectPHIDs() as $cphid) {
+        $cur_projs[$cphid] = true;
+      }
+
+      if (array_key_exists('release', $item)) {
+        $rel = ($item['release'] !== null) ? trim((string)$item['release']) : '';
+        foreach ($task->getProjectPHIDs() as $cphid) {
+          if (isset($rel_by_phid[$cphid])) {
+            $proj_rem[$cphid] = $cphid;
+          }
+        }
+        if ($rel !== '') {
+          if (empty($rel_by_name[$rel])) {
+            throw new Exception(pht('Unknown release %s.', $rel));
+          }
+          $rphid = $rel_by_name[$rel];
+          unset($proj_rem[$rphid]);
+          if (!isset($cur_projs[$rphid])) {
+            $proj_add[$rphid] = $rphid;
+          }
+        }
+      }
+
+      $t_add = is_array(idx($item, 'tagsAdd'))
+        ? self::filterNonReleaseProjectPHIDs($viewer, $item['tagsAdd'], $pattern)
+        : array();
+      $t_rem = is_array(idx($item, 'tagsRemove'))
+        ? self::filterNonReleaseProjectPHIDs($viewer, $item['tagsRemove'], $pattern)
+        : array();
+      foreach (array_keys($t_add) as $phid) {
+        unset($t_rem[$phid]);
+        if (!isset($cur_projs[$phid])) {
+          $proj_add[$phid] = $phid;
+        }
+      }
+      foreach (array_keys($t_rem) as $phid) {
+        if (isset($cur_projs[$phid]) && !isset($proj_add[$phid])) {
+          $proj_rem[$phid] = $phid;
+        }
+      }
+
+      $proj_val = array();
+      if ($proj_add) {
+        $proj_val['+'] = $proj_add;
+      }
+      if ($proj_rem) {
+        $proj_val['-'] = $proj_rem;
+      }
+      if ($proj_val) {
+        $xactions[] = id(new ManiphestTransaction())
+          ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+          ->setMetadataValue(
+            'edge:type',
+            PhabricatorProjectObjectHasProjectEdgeType::EDGECONST)
+          ->setNewValue($proj_val);
+      }
+
+      if (array_key_exists('parentId', $item)) {
+        $pid = (int)$item['parentId'];
+        $parent_phid = null;
+        if ($pid > 0) {
+          if ($pid === $tid) {
+            throw new Exception(pht('A task cannot be its own parent.'));
+          }
+          $parent = self::needTask($viewer, $pid);
+          if (self::reaches($task->getPHID(), $parent->getPHID())) {
+            throw new Exception(pht('That would put a task inside its own subtask.'));
+          }
+          $parent_phid = $parent->getPHID();
+        }
+        $edges = id(new PhabricatorEdgeQuery())
+          ->withSourcePHIDs(array($task->getPHID()))
+          ->withEdgeTypes(array($parent_edge_type));
+        $edges->execute();
+        $cur_parents = $edges->getDestinationPHIDs(array($task->getPHID()), array($parent_edge_type));
+        $p_rem = array();
+        $p_present = false;
+        foreach ($cur_parents as $cpar) {
+          if ($parent_phid !== null && $cpar === $parent_phid) {
+            $p_present = true;
+            continue;
+          }
+          if (!$in_graph_phids || isset($in_graph_phids[$cpar])) {
+            $p_rem[$cpar] = $cpar;
+          }
+        }
+        $p_val = array();
+        if ($parent_phid !== null && !$p_present) {
+          $p_val['+'] = array($parent_phid => $parent_phid);
+        }
+        if ($p_rem) {
+          $p_val['-'] = $p_rem;
+        }
+        if ($p_val) {
+          $xactions[] = id(new ManiphestTransaction())
+            ->setTransactionType(PhabricatorTransactions::TYPE_EDGE)
+            ->setMetadataValue('edge:type', $parent_edge_type)
+            ->setNewValue($p_val);
+        }
+      }
+
+      if ($xactions) {
+        self::apply($viewer, $task, $xactions);
+      }
+    }
+  }
+
+  public static function commitBatch(
+    PhabricatorUser $viewer,
+    $root_id,
+    array $payload,
+    $pattern_override = null,
+    $days_override = null) {
+
+    $pattern = self::releasePatternFor($viewer, $root_id, $pattern_override);
+    $days_field = self::daysFieldFor($viewer, $root_id, $days_override);
+    $items = is_array(idx($payload, 'items')) ? $payload['items'] : array();
+    $in_graph_phids = self::collectGraphPHIDs($viewer, $root_id);
+    self::commitBatchApply($viewer, $items, $pattern, $days_field, $in_graph_phids);
+    return self::load($viewer, $root_id, $pattern_override, $days_override);
   }
 
   public static function bulkUndo(

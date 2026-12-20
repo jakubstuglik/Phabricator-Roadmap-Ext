@@ -1067,6 +1067,65 @@ async function run() {
     assert.ok(cmds.some(function (c) { return c.indexOf("roadmap.done-statuses 'todeploy, qa'") !== -1; }));
   });
 
+  await test("tag delta builders, searchProjects release exclusion, and coalesced commitBatch transactions", async function () {
+    var relSet = { "PHID-PROJ-2111": true, "PHID-PROJ-2112": true };
+    // Never emits release PHIDs and never emits same PHID in both add and remove
+    var delta = cg.buildTagDeltaTxns(
+      ["PHID-PROJ-TAGA", "PHID-PROJ-2112"],
+      ["PHID-PROJ-TAGB", "PHID-PROJ-TAGA", "PHID-PROJ-2111"],
+      relSet
+    );
+    assert.deepStrictEqual(delta, [
+      { type: "projects.remove", value: ["PHID-PROJ-TAGB"] },
+      { type: "projects.add", value: ["PHID-PROJ-TAGA"] }
+    ]);
+
+    // Coalesced commitBatch merges release move + tagsAdd + tagsRemove + priority + status + days into ONE transaction list
+    var mockGraph = {
+      releases: [
+        { name: "2.111", phid: "PHID-PROJ-2111" },
+        { name: "2.112", phid: "PHID-PROJ-2112" }
+      ],
+      conduit: { daysField: "points" }
+    };
+    var mockTask = { id: 10, phid: "PHID-TASK-10", releases: ["2.111"], tags: ["Legacy"] };
+    var txns = cg.buildCommitBatchItemTxns({
+      taskId: 10,
+      release: "2.112",
+      priority: "high",
+      status: "inprogress",
+      days: 5,
+      tagsAdd: ["PHID-PROJ-TAGA", "PHID-PROJ-2111"],
+      tagsRemove: ["PHID-PROJ-TAGB"]
+    }, mockTask, mockGraph);
+    var types = txns.map(function (t) { return t.type; });
+    assert.strictEqual(types.filter(function (x) { return x === "projects.add"; }).length, 1);
+    assert.strictEqual(types.filter(function (x) { return x === "projects.remove"; }).length, 1);
+    var remTxn = txns.find(function (t) { return t.type === "projects.remove"; });
+    var addTxn = txns.find(function (t) { return t.type === "projects.add"; });
+    assert.deepStrictEqual(remTxn.value.sort(), ["PHID-PROJ-2111", "PHID-PROJ-TAGB"]);
+    assert.deepStrictEqual(addTxn.value.sort(), ["PHID-PROJ-2112", "PHID-PROJ-TAGA"]);
+    assert.ok(txns.some(function (t) { return t.type === "priority" && t.value === "high"; }));
+    assert.ok(txns.some(function (t) { return t.type === "status" && t.value === "inprogress"; }));
+    assert.ok(txns.some(function (t) { return t.type === "points" && t.value === 5; }));
+
+    // searchProjects filters out release-pattern projects
+    var found = await cg.searchProjects(async function (method) {
+      assert.strictEqual(method, "project.search");
+      return {
+        data: [
+          { phid: "PHID-PROJ-2111", fields: { name: "2.111" } },
+          { phid: "PHID-PROJ-TAGA", fields: { name: "Alpha" } },
+          { phid: "PHID-PROJ-TAGB", fields: { name: "Beta" } }
+        ]
+      };
+    }, "a", "2.#");
+    assert.deepStrictEqual(found, [
+      { name: "Alpha", phid: "PHID-PROJ-TAGA" },
+      { name: "Beta", phid: "PHID-PROJ-TAGB" }
+    ]);
+  });
+
   console.log("\nJS Unit Summary: " + passed + " passed, " + failed + " failed.");
   process.exit(failed ? 1 : 0);
 }
