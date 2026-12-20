@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-20
+
+### Added
+- **Opt-In Layout / Column Resize Mode (`⇔` Toolbar Toggle & Release-Band Menu):**
+  - Click the compact **`⇔`** icon next to **Compact** (or right-click any release band → **Resize columns**) to unlock draggable vertical column separators without ever interfering with column scrollbars during normal use.
+  - **Single-column drag** resizes that specific column (`220px – 680px`); **`Shift + Drag`** resizes all unfolded columns uniformly; **double-click** a separator to reset that column (`Shift + Double-click` or **`Reset all`** clears all custom widths, `Esc` exits cleanly). Persisted per board in `localStorage` across Phabricator, Chrome Extension, and static exports.
+
+### Changed
+- **Improved Default Column Widths:** Balanced default widths to `No release: 340px`, `Current`/`Next: 380px`, and `Future`/`Past: 320px` (up from `280px`), counting nesting depth padding (`+24px/level`) only for currently unfolded visible levels.
+
 ## [1.9.0] - 2026-12-20
 
 ### Added

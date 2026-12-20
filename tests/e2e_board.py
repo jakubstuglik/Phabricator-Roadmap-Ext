@@ -2854,6 +2854,95 @@ def run_live_tests(browser):
         page.locator("#rm-draft-toggle").click()
         page.evaluate("() => { Object.keys(localStorage).filter(k => k.startsWith('rm-staging-v1:')).forEach(k => localStorage.removeItem(k)); }")
 
+        # 11q. Opt-in Layout Mode: hidden by default, single-column drag, Shift+Drag role resize, F5 persistence, Reset all, Esc exit
+        page.evaluate("() => { Object.keys(localStorage).filter(k => k.startsWith('rm-col-widths-v1:')).forEach(k => localStorage.removeItem(k)); }")
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#rm-layout-toggle", timeout=10000)
+        resizer_hidden_default = page.evaluate("""() => {
+            const h = document.querySelector('.rm-col[data-release="REL (2.140)"] > .rm-col-resizer');
+            return !h || h.offsetParent === null;
+        }""")
+        t_assert(
+            resizer_hidden_default,
+            "Column resize handles stay hidden by default when Layout Mode is OFF",
+        )
+        w140_def = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.140)"]').getBoundingClientRect().width)""")
+        w150_def = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.150)"]').getBoundingClientRect().width)""")
+        t_assert(
+            w140_def >= 315 and w150_def >= 315,
+            f"Improved Future default column widths start >= 320px (got 2.140={w140_def}px, 2.150={w150_def}px)",
+        )
+        page.locator("#rm-layout-toggle").click()
+        page.wait_for_selector("#rm-layout-bar:not([hidden])", timeout=4000)
+        folded_resizer_hidden = page.evaluate("""() => {
+            const h = document.querySelector('.rm-col.is-folded > .rm-col-resizer');
+            return !h || h.offsetParent === null;
+        }""")
+        t_assert(
+            folded_resizer_hidden,
+            "Folded past-release rails keep resize handles hidden even in Layout Mode",
+        )
+        # Single-column REAL mouse drag on REL (2.120) by +60px -> changes ONLY 2.120, NOT 2.130
+        w120_def = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.120)"]').getBoundingClientRect().width)""")
+        w130_def = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.130)"]').getBoundingClientRect().width)""")
+        h120 = page.locator('.rm-col[data-release="REL (2.120)"] > .rm-col-resizer')
+        box120 = h120.bounding_box()
+        page.mouse.move(box120["x"] + box120["width"] / 2, box120["y"] + 80)
+        page.mouse.down()
+        page.mouse.move(box120["x"] + box120["width"] / 2 + 60, box120["y"] + 80, steps=4)
+        page.mouse.up()
+        page.wait_for_timeout(120)
+        w120_single = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.120)"]').getBoundingClientRect().width)""")
+        w130_single = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.130)"]').getBoundingClientRect().width)""")
+        t_assert(
+            abs(w120_single - (w120_def + 60)) <= 4 and abs(w130_single - w130_def) <= 4,
+            f"Real mouse drag resizes only REL (2.120) ({w120_def}->{w120_single}) leaving REL (2.130) at {w130_single}",
+        )
+        # Real double-click on REL (2.120) resizer resets REL (2.120) back to default!
+        h120.dblclick(position={"x": 6, "y": 80})
+        page.wait_for_timeout(120)
+        w120_dbl = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.120)"]').getBoundingClientRect().width)""")
+        t_assert(
+            abs(w120_dbl - w120_def) <= 4,
+            f"Real double-click on resizer resets REL (2.120) width back to default ({w120_dbl}px vs {w120_def}px)",
+        )
+        # Real Shift+Drag on REL (2.120) by -40px -> resizes ALL unfolded columns uniformly (2.120, 2.130, 2.140, 2.150) and persists across F5!
+        box120_b = h120.bounding_box()
+        page.keyboard.down("Shift")
+        page.mouse.move(box120_b["x"] + box120_b["width"] / 2, box120_b["y"] + 80)
+        page.mouse.down()
+        page.mouse.move(box120_b["x"] + box120_b["width"] / 2 - 40, box120_b["y"] + 80, steps=4)
+        page.mouse.up()
+        page.keyboard.up("Shift")
+        page.wait_for_timeout(120)
+        w120_all = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.120)"]').getBoundingClientRect().width)""")
+        w130_all = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.130)"]').getBoundingClientRect().width)""")
+        w140_all = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.140)"]').getBoundingClientRect().width)""")
+        t_assert(
+            abs(w120_all - (w120_def - 40)) <= 4 and abs(w130_all - w120_all) <= 2 and abs(w140_all - w120_all) <= 2,
+            f"Real Shift+Drag on REL (2.120) resizes ALL unfolded columns uniformly (2.120={w120_all}, 2.130={w130_all}, 2.140={w140_all})",
+        )
+        # Reload and verify persistence + Reset all + Esc exit
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#rm-layout-toggle", timeout=10000)
+        w120_reloaded = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.120)"]').getBoundingClientRect().width)""")
+        w140_reloaded = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.140)"]').getBoundingClientRect().width)""")
+        t_assert(
+            abs(w120_reloaded - w120_all) <= 2 and abs(w140_reloaded - w140_all) <= 2,
+            f"Custom column widths persist across full reload (2.120={w120_reloaded}px, 2.140={w140_reloaded}px)",
+        )
+        page.locator("#rm-layout-toggle").click()
+        page.wait_for_selector("#rm-layout-reset", timeout=4000)
+        page.locator("#rm-layout-reset").click()
+        page.wait_for_timeout(120)
+        w140_reset = page.evaluate("""() => Math.round(document.querySelector('.rm-col[data-release="REL (2.140)"]').getBoundingClientRect().width)""")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(80)
+        t_assert(
+            abs(w140_reset - w140_def) <= 4 and page.locator("#rm-layout-bar").is_hidden(),
+            f"Reset all restores default column widths ({w140_reset}px vs {w140_def}px) and Esc exits Layout Mode",
+        )
+
         page.screenshot(path=str(SHOTS_DIR / "live-workboard.png"))
 
     ctx.close()
